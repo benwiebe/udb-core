@@ -11,7 +11,7 @@ A UDB plugin is a normal Go package that provides boards, datasources, or both. 
 
 **Board** — knows how to render a frame (or sequence of frames) as an `image.Image`. It receives data from a datasource.
 
-**Datasource** — knows how to fetch and cache data from an external source. It exposes that data via `GetData()`.
+**Datasource** — knows how to fetch and cache data from an external source. It exposes that data via `GetData() any`.
 
 **Plugin** — a container that packages one or more boards and/or datasources, and exposes them to the core via a standard interface.
 
@@ -44,76 +44,85 @@ type MyPlugin struct{}
 
 func (p *MyPlugin) GetId() string                          { return "my-plugin" }
 func (p *MyPlugin) GetName() string                        { return "My Plugin" }
-func (p *MyPlugin) GetPluginType() types.PluginType        { return types.PluginTypeBoards }
 func (p *MyPlugin) Configure(cfg types.PluginConfig) error { return nil }
 ```
 
 `GetId()` must match the `id` field in the user's `config.json` plugin entry (if the plugin needs configuration). If it needs no configuration, no `config.json` entry is required at all.
 
-### Plugin Types
-
-| Constant | Use When |
-|----------|----------|
-| `types.PluginTypeBoards` | Your plugin provides only boards |
-| `types.PluginTypeDatasource` | Your plugin provides only datasources |
-| `types.PluginTypeCombined` | Your plugin provides both |
-
 To expose boards, implement `UdbBoardPlugin`:
 
 ```go
-func (p *MyPlugin) GetBoardMap() map[string]types.Board[any] {
-    return map[string]types.Board[any]{
+func (p *MyPlugin) GetBoardMap() map[string]types.Board {
+    return map[string]types.Board{
         "my-board": NewMyBoard(),
     }
-}
-
-func (p *MyPlugin) GetAllBoards() []types.Board[any] {
-    boards := []types.Board[any]{}
-    for _, b := range p.GetBoardMap() {
-        boards = append(boards, b)
-    }
-    return boards
 }
 ```
 
 To expose datasources, implement `UdbDatasourcePlugin`:
 
 ```go
-func (p *MyPlugin) GetDatasourceMap() map[string]types.Datasource[any] {
-    return map[string]types.Datasource[any]{
+func (p *MyPlugin) GetDatasourceMap() map[string]types.Datasource {
+    return map[string]types.Datasource{
         "my-datasource": &MyDatasource{},
     }
 }
-
-func (p *MyPlugin) GetAllDatasources() []types.Datasource[any] {
-    datasources := []types.Datasource[any]{}
-    for _, d := range p.GetDatasourceMap() {
-        datasources = append(datasources, d)
-    }
-    return datasources
-}
 ```
+
+A plugin that provides both implements both interfaces — there is no separate combined interface to declare.
 
 ## Implementing a Board
 
-Every board implements the base `Board[T]` interface plus one of the three render interfaces depending on how it animates.
+Every board implements the base `Board` interface plus one of the three render interfaces depending on how it animates.
 
 ### Board Interface
 
 ```go
-type Board[T any] interface {
+type Board interface {
     GetId() string
     GetName() string
     GetSupportedDimensions() []BoardDimensions
     GetType() BoardType
     GetDatasourceType() string
-    Init(config json.RawMessage, datasource Datasource[T], dimensions BoardDimensions) error
+    Init(config json.RawMessage, datasource Datasource, dimensions BoardDimensions) error
 }
 ```
 
 - **`GetSupportedDimensions()`** — return an empty slice to indicate the board handles any size. Otherwise list the panel dimensions you natively support (e.g. `{Width: 64, Height: 32}`). UDB uses this for future auto-scaling.
 - **`GetDatasourceType()`** — return a type string matching your datasource's `GetType()`, or `""` if the board needs no datasource. See [Type String Convention](#type-string-convention).
 - **`Init()`** — parse your board config from `config` (JSON), store the datasource for use in `Render()`, and use `dimensions` to pre-compute any layout values (font sizes, image buffers, drawing coordinates) that depend on the display size. The display dimensions never change after `Init()` returns. Return a non-nil error to decline initialization (the board will be skipped with a warning).
+
+### Storing and Using a Datasource
+
+`GetData()` returns `any`. The right pattern is to do the type assertion **once** in `Init()` and store the concrete type — not on every `Render()` call:
+
+```go
+type WeatherBoard struct {
+    ds *WeatherDatasource // concrete type stored after Init
+}
+
+func (b *WeatherBoard) Init(_ json.RawMessage, ds types.Datasource, dims types.BoardDimensions) error {
+    typed, ok := ds.(*WeatherDatasource)
+    if !ok {
+        return fmt.Errorf("expected *WeatherDatasource, got %T", ds)
+    }
+    b.ds = typed
+    return nil
+}
+
+func (b *WeatherBoard) Render() types.AnimationFrame {
+    data := b.ds.GetData().(WeatherData) // typed — no repeated assertion on unknown interface
+    // ...
+}
+```
+
+If your board doesn't use a datasource, accept it but ignore it:
+
+```go
+func (b *MyBoard) Init(_ json.RawMessage, _ types.Datasource, dims types.BoardDimensions) error {
+    // ...
+}
+```
 
 ### Board Types
 
@@ -128,7 +137,7 @@ type MyStaticBoard struct {
 
 func (b *MyStaticBoard) GetType() types.BoardType { return types.BoardTypeStatic }
 
-func (b *MyStaticBoard) Init(cfg json.RawMessage, _ types.Datasource[any], dims types.BoardDimensions) error {
+func (b *MyStaticBoard) Init(cfg json.RawMessage, _ types.Datasource, dims types.BoardDimensions) error {
     img := image.NewRGBA(image.Rect(0, 0, dims.Width, dims.Height))
     // draw to img using config values...
     b.cachedImage = img
@@ -147,7 +156,7 @@ Returns a full pre-baked sequence of frames. UDB cycles through them, repeating 
 ```go
 func (b *MyAnimatedBoard) GetType() types.BoardType { return types.BoardTypeAnimated }
 
-func (b *MyAnimatedBoard) Init(cfg json.RawMessage, _ types.Datasource[any], dims types.BoardDimensions) error {
+func (b *MyAnimatedBoard) Init(cfg json.RawMessage, _ types.Datasource, dims types.BoardDimensions) error {
     // pre-build all frames using dims
     return nil
 }
@@ -168,21 +177,24 @@ Called repeatedly on the render loop. Each call returns one frame; the frame's `
 ```go
 func (b *MyDynamicBoard) GetType() types.BoardType { return types.BoardTypeDynamic }
 
-func (b *MyDynamicBoard) Init(cfg json.RawMessage, ds types.Datasource[any], dims types.BoardDimensions) error {
-    b.datasource = ds
+func (b *MyDynamicBoard) Init(cfg json.RawMessage, ds types.Datasource, dims types.BoardDimensions) error {
+    typed, ok := ds.(*MyDatasource)
+    if !ok {
+        return fmt.Errorf("expected *MyDatasource, got %T", ds)
+    }
+    b.ds = typed
     b.width = dims.Width
     b.height = dims.Height
-    // pre-compute layout (e.g. font size, drawing coordinates) using dims
     return nil
 }
 
 func (b *MyDynamicBoard) Render() types.AnimationFrame {
-    data := b.datasource.GetData()
+    data := b.ds.GetData().(MyData)
     img := image.NewRGBA(image.Rect(0, 0, b.width, b.height))
     // draw current state using data and pre-computed layout...
     return types.AnimationFrame{
         Img:      img,
-        Duration: time.Second, // call Render() again after 1 second
+        Duration: time.Second,
     }
 }
 ```
@@ -217,7 +229,7 @@ func (b *SingleColourBoard) GetSupportedDimensions() []types.BoardDimensions { r
 func (b *SingleColourBoard) GetType() types.BoardType  { return types.BoardTypeStatic }
 func (b *SingleColourBoard) GetDatasourceType() string { return "" }
 
-func (b *SingleColourBoard) Init(cfg json.RawMessage, _ types.Datasource[any], dims types.BoardDimensions) error {
+func (b *SingleColourBoard) Init(cfg json.RawMessage, _ types.Datasource, dims types.BoardDimensions) error {
     if len(cfg) > 0 {
         var c struct{ Colour string `json:"colour"` }
         if err := json.Unmarshal(cfg, &c); err != nil {
@@ -241,18 +253,18 @@ func (b *SingleColourBoard) Render() image.Image {
 ## Implementing a Datasource
 
 ```go
-type Datasource[T any] interface {
+type Datasource interface {
     GetId() string
     GetName() string
     GetType() string
-    GetData() T
+    GetData() any
     Start(ctx context.Context) error
     DataChanged() <-chan struct{}
 }
 ```
 
 - **`GetType()`** — uniquely identifies what data this datasource provides. Must match the `GetDatasourceType()` of any board that uses it. See [Type String Convention](#type-string-convention).
-- **`GetData()`** — returns the current cached data. Must be non-blocking. Never do network I/O here.
+- **`GetData()`** — returns the current cached data as `any`. Must be non-blocking. Never do network I/O here.
 - **`Start(ctx)`** — called once at startup before any board is initialized. Launch your background fetch goroutine here. Use `ctx` for cancellation — when the app shuts down (SIGINT/SIGTERM), the context is cancelled and your goroutine should exit. Return a non-nil error to signal that the datasource cannot start; it will be removed from the map and not wired to any board.
 - **`DataChanged()`** — return a channel that your datasource sends to whenever new data arrives and an immediate re-render is warranted. The scheduler selects on this channel alongside the frame timer, so a signal causes the board to re-render without waiting for the next tick. Return `nil` if you don't need push notifications — a nil channel blocks forever in a `select`, which is the correct no-op.
 
@@ -271,7 +283,7 @@ func NewWeatherDatasource() *WeatherDatasource {
 
 func (d *WeatherDatasource) GetType() string { return "yourname/my-plugin/weather" }
 
-func (d *WeatherDatasource) GetData() WeatherData {
+func (d *WeatherDatasource) GetData() any {
     d.mu.RLock()
     defer d.mu.RUnlock()
     return d.data
@@ -399,6 +411,7 @@ If your board needs a datasource, declare it and reference it:
 - [ ] `GetId()` returns a stable, unique string (matches `id` in `config.json` if configuration is needed)
 - [ ] Board `GetDatasourceType()` matches datasource `GetType()` exactly (or returns `""`)
 - [ ] `Board.Init()` accepts `dimensions BoardDimensions` and pre-computes all layout values that depend on display size
+- [ ] `Board.Init()` does the datasource type assertion once and stores the concrete type — not inside `Render()`
 - [ ] `Board.Render()` takes no parameters — uses values pre-computed in `Init()`
 - [ ] `Datasource.Start(ctx)` launches any background goroutine and returns immediately; goroutine exits when `ctx` is cancelled
 - [ ] `Datasource.DataChanged()` returns a channel (buffered, size 1) if push notifications are needed, or `nil` otherwise

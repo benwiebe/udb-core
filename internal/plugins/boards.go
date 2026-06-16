@@ -10,9 +10,9 @@ import (
 
 // BoardEntry holds a resolved board with its config and wired datasource.
 type BoardEntry struct {
-	Board      types.Board[any]
+	Board      types.Board
 	Config     config.BoardConfig
-	Datasource types.Datasource[any]
+	Datasource types.Datasource
 }
 
 // LoadBoards resolves board instances from plugin data and config.
@@ -25,33 +25,25 @@ func LoadBoards(pluginData PluginData, boardConfigs config.BoardsConfig) []Board
 			continue
 		}
 
-		pluginType := (*plugin).GetPluginType()
-		if pluginType == types.PluginTypeDatasource {
-			slog.Error("plugin cannot provide boards (datasource-only)", "plugin", (*plugin).GetName())
+		typedPlugin, ok := plugin.(udb_plugin_library.UdbBoardPlugin)
+		if !ok {
+			slog.Error("plugin cannot provide boards", "plugin", plugin.GetName())
 			continue
 		}
 
-		if pluginType == types.PluginTypeBoards || pluginType == types.PluginTypeCombined {
-			typedPlugin, ok := (*plugin).(udb_plugin_library.UdbBoardPlugin)
-			if !ok {
-				slog.Error("plugin does not implement UdbBoardPlugin", "plugin", (*plugin).GetName())
-				continue
-			}
-
-			b := typedPlugin.GetBoardMap()[boardConfig.BoardId]
-			if b == nil {
-				slog.Error("plugin does not contain board", "plugin", (*plugin).GetName(), "board", boardConfig.BoardId)
-				continue
-			}
-
-			boards = append(boards, BoardEntry{Board: b, Config: boardConfig})
+		b := typedPlugin.GetBoardMap()[boardConfig.BoardId]
+		if b == nil {
+			slog.Error("plugin does not contain board", "plugin", plugin.GetName(), "board", boardConfig.BoardId)
+			continue
 		}
+
+		boards = append(boards, BoardEntry{Board: b, Config: boardConfig})
 	}
 	return boards
 }
 
 // WireDatasources assigns datasources to boards, either by explicit reference or by type matching.
-func WireDatasources(boards []BoardEntry, datasourceMap map[string]types.Datasource[any]) {
+func WireDatasources(boards []BoardEntry, datasourceMap map[string]types.Datasource) {
 	for i, entry := range boards {
 		if entry.Config.Datasource != "" {
 			ds, found := datasourceMap[entry.Config.Datasource]
@@ -69,7 +61,7 @@ func WireDatasources(boards []BoardEntry, datasourceMap map[string]types.Datasou
 			continue // board needs no datasource
 		}
 
-		var matches []types.Datasource[any]
+		var matches []types.Datasource
 		for _, ds := range datasourceMap {
 			if ds.GetType() == requiredType {
 				matches = append(matches, ds)

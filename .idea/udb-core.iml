@@ -7,5 +7,8 @@
     <orderEntry type="sourceFolder" forTests="false" />
     <orderEntry type="module" module-name="udb-plugin-library" />
     <orderEntry type="module" module-name="udb-plugin-samples" />
+    <orderEntry type="module" module-name="udb-plugin-nhl" />
+    <orderEntry type="module" module-name="udb-builder" />
+    <orderEntry type="module" module-name="udb-plugin-cfl" />
   </component>
 </module>

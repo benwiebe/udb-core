@@ -29,7 +29,7 @@ func runBoard(ctx context.Context, d display.Display, entry plugins.BoardEntry) 
 
 	switch entry.Board.GetType() {
 	case types.BoardTypeStatic:
-		staticBoard, ok := entry.Board.(types.StaticBoard[any])
+		staticBoard, ok := entry.Board.(types.StaticBoard)
 		if !ok {
 			slog.Warn("board declared static but doesn't implement StaticBoard", "board", entry.Config.BoardId)
 			return
@@ -45,7 +45,7 @@ func runBoard(ctx context.Context, d display.Display, entry plugins.BoardEntry) 
 		}
 
 	case types.BoardTypeAnimated:
-		animBoard, ok := entry.Board.(types.AnimatedBoard[any])
+		animBoard, ok := entry.Board.(types.AnimatedBoard)
 		if !ok {
 			slog.Warn("board declared animated but doesn't implement AnimatedBoard", "board", entry.Config.BoardId)
 			return
@@ -77,7 +77,7 @@ func runBoard(ctx context.Context, d display.Display, entry plugins.BoardEntry) 
 		}
 
 	case types.BoardTypeDynamic:
-		dynBoard, ok := entry.Board.(types.DynamicBoard[any])
+		dynBoard, ok := entry.Board.(types.DynamicBoard)
 		if !ok {
 			slog.Warn("board declared dynamic but doesn't implement DynamicBoard", "board", entry.Config.BoardId)
 			return

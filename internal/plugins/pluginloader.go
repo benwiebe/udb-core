@@ -8,8 +8,8 @@ import (
 	"github.com/benwiebe/udb-plugin-library/types"
 )
 
-type PluginList = []*udb_plugin_library.UdbPlugin
-type PluginMap = map[string]*udb_plugin_library.UdbPlugin
+type PluginList = []udb_plugin_library.UdbPlugin
+type PluginMap = map[string]udb_plugin_library.UdbPlugin
 type PluginData struct {
 	List PluginList
 	ById PluginMap
@@ -31,7 +31,6 @@ func LoadPlugins(pluginsConfig config.PluginsConfig) PluginData {
 	pluginMap := make(PluginMap, len(registered))
 
 	for _, plg := range registered {
-		plg := plg
 		id := plg.GetId()
 
 		var cfg types.PluginConfig // nil RawMessage — safe for plugins needing no config
@@ -44,8 +43,8 @@ func LoadPlugins(pluginsConfig config.PluginsConfig) PluginData {
 			continue
 		}
 
-		pluginList = append(pluginList, &plg)
-		pluginMap[id] = &plg
+		pluginList = append(pluginList, plg)
+		pluginMap[id] = plg
 		slog.Info("plugin registered", "plugin", id)
 	}
 
