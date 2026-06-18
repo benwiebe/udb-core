@@ -48,7 +48,7 @@ func (b *fakeStaticBoard) GetName() string                                      
 func (b *fakeStaticBoard) GetSupportedDimensions() []types.BoardDimensions                              { return nil }
 func (b *fakeStaticBoard) GetType() types.BoardType                                                      { return types.BoardTypeStatic }
 func (b *fakeStaticBoard) GetDatasourceType() string                                                     { return "" }
-func (b *fakeStaticBoard) Init(_ json.RawMessage, _ types.Datasource[any], _ types.BoardDimensions) error { return nil }
+func (b *fakeStaticBoard) Init(_ json.RawMessage, _ types.Datasource, _ types.BoardDimensions) error { return nil }
 func (b *fakeStaticBoard) Render() image.Image                                                           { return blankImg }
 
 // ── fake animated board ───────────────────────────────────────────────────────
@@ -62,7 +62,7 @@ func (b *fakeAnimatedBoard) GetName() string                                    
 func (b *fakeAnimatedBoard) GetSupportedDimensions() []types.BoardDimensions                              { return nil }
 func (b *fakeAnimatedBoard) GetType() types.BoardType                                                      { return types.BoardTypeAnimated }
 func (b *fakeAnimatedBoard) GetDatasourceType() string                                                     { return "" }
-func (b *fakeAnimatedBoard) Init(_ json.RawMessage, _ types.Datasource[any], _ types.BoardDimensions) error { return nil }
+func (b *fakeAnimatedBoard) Init(_ json.RawMessage, _ types.Datasource, _ types.BoardDimensions) error { return nil }
 func (b *fakeAnimatedBoard) Render() types.Animation                                                       { return b.frames }
 
 // ── fake dynamic board ────────────────────────────────────────────────────────
@@ -77,7 +77,7 @@ func (b *fakeDynamicBoard) GetName() string                                     
 func (b *fakeDynamicBoard) GetSupportedDimensions() []types.BoardDimensions                              { return nil }
 func (b *fakeDynamicBoard) GetType() types.BoardType                                                      { return types.BoardTypeDynamic }
 func (b *fakeDynamicBoard) GetDatasourceType() string                                                     { return "" }
-func (b *fakeDynamicBoard) Init(_ json.RawMessage, _ types.Datasource[any], _ types.BoardDimensions) error { return nil }
+func (b *fakeDynamicBoard) Init(_ json.RawMessage, _ types.Datasource, _ types.BoardDimensions) error { return nil }
 func (b *fakeDynamicBoard) Render() types.AnimationFrame {
 	b.renderCount++
 	return types.AnimationFrame{Img: blankImg, Duration: b.frameDuration}
@@ -102,14 +102,14 @@ func (d *fakeDatasource) DataChanged() <-chan struct{}   { return d.changed }
 
 // ── helpers ───────────────────────────────────────────────────────────────────
 
-func makeEntry(board types.Board[any], durationSeconds int) plugins.BoardEntry {
+func makeEntry(board types.Board, durationSeconds int) plugins.BoardEntry {
 	return plugins.BoardEntry{
 		Board:  board,
 		Config: config.BoardConfig{DurationSeconds: durationSeconds},
 	}
 }
 
-func makeEntryWithDS(board types.Board[any], durationSeconds int, ds types.Datasource[any]) plugins.BoardEntry {
+func makeEntryWithDS(board types.Board, durationSeconds int, ds types.Datasource) plugins.BoardEntry {
 	return plugins.BoardEntry{
 		Board:      board,
 		Config:     config.BoardConfig{DurationSeconds: durationSeconds},

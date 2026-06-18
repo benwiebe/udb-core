@@ -25,7 +25,7 @@ func (b *fakeBoard) GetName() string                        { return b.id }
 func (b *fakeBoard) GetSupportedDimensions() []types.BoardDimensions { return nil }
 func (b *fakeBoard) GetType() types.BoardType               { return types.BoardTypeStatic }
 func (b *fakeBoard) GetDatasourceType() string              { return b.dsType }
-func (b *fakeBoard) Init(_ json.RawMessage, _ types.Datasource[any], dims types.BoardDimensions) error {
+func (b *fakeBoard) Init(_ json.RawMessage, _ types.Datasource, dims types.BoardDimensions) error {
 	b.initCalled = true
 	b.initDims = dims
 	return b.initErr
@@ -54,7 +54,7 @@ func TestWireDatasources_Explicit(t *testing.T) {
 	board := &fakeBoard{id: "b1"}
 	boards := []BoardEntry{{Board: board, Config: config.BoardConfig{Datasource: "ds1"}}}
 
-	WireDatasources(boards, map[string]types.Datasource[any]{"ds1": ds})
+	WireDatasources(boards, map[string]types.Datasource{"ds1": ds})
 
 	if boards[0].Datasource != ds {
 		t.Fatal("expected explicit datasource to be wired")
@@ -65,7 +65,7 @@ func TestWireDatasources_ExplicitNotFound(t *testing.T) {
 	board := &fakeBoard{id: "b1"}
 	boards := []BoardEntry{{Board: board, Config: config.BoardConfig{Datasource: "missing"}}}
 
-	WireDatasources(boards, map[string]types.Datasource[any]{})
+	WireDatasources(boards, map[string]types.Datasource{})
 
 	if boards[0].Datasource != nil {
 		t.Fatal("expected nil datasource when explicit ref is missing")
@@ -77,7 +77,7 @@ func TestWireDatasources_AutoMatch_OneMatch(t *testing.T) {
 	board := &fakeBoard{id: "b1", dsType: "type-a"}
 	boards := []BoardEntry{{Board: board, Config: config.BoardConfig{}}}
 
-	WireDatasources(boards, map[string]types.Datasource[any]{"ds1": ds})
+	WireDatasources(boards, map[string]types.Datasource{"ds1": ds})
 
 	if boards[0].Datasource != ds {
 		t.Fatal("expected auto-matched datasource to be wired")
@@ -88,7 +88,7 @@ func TestWireDatasources_AutoMatch_NoMatch(t *testing.T) {
 	board := &fakeBoard{id: "b1", dsType: "type-a"}
 	boards := []BoardEntry{{Board: board, Config: config.BoardConfig{}}}
 
-	WireDatasources(boards, map[string]types.Datasource[any]{})
+	WireDatasources(boards, map[string]types.Datasource{})
 
 	if boards[0].Datasource != nil {
 		t.Fatal("expected nil datasource when no auto-match found")
@@ -101,7 +101,7 @@ func TestWireDatasources_AutoMatch_MultipleMatches(t *testing.T) {
 	board := &fakeBoard{id: "b1", dsType: "type-a"}
 	boards := []BoardEntry{{Board: board, Config: config.BoardConfig{}}}
 
-	WireDatasources(boards, map[string]types.Datasource[any]{"ds1": ds1, "ds2": ds2})
+	WireDatasources(boards, map[string]types.Datasource{"ds1": ds1, "ds2": ds2})
 
 	if boards[0].Datasource != nil {
 		t.Fatal("expected nil datasource when multiple auto-matches are ambiguous")
@@ -112,7 +112,7 @@ func TestWireDatasources_NoDatasourceNeeded(t *testing.T) {
 	board := &fakeBoard{id: "b1", dsType: ""}
 	boards := []BoardEntry{{Board: board, Config: config.BoardConfig{}}}
 
-	WireDatasources(boards, map[string]types.Datasource[any]{})
+	WireDatasources(boards, map[string]types.Datasource{})
 
 	if boards[0].Datasource != nil {
 		t.Fatal("expected nil datasource for board that declares no datasource type")
@@ -160,7 +160,7 @@ func TestInitBoards_FailedInitDropped(t *testing.T) {
 func TestStartDatasources_AllStart(t *testing.T) {
 	ds1 := &fakeDatasource{id: "ds1"}
 	ds2 := &fakeDatasource{id: "ds2"}
-	dsMap := map[string]types.Datasource[any]{"ds1": ds1, "ds2": ds2}
+	dsMap := map[string]types.Datasource{"ds1": ds1, "ds2": ds2}
 
 	result := StartDatasources(context.Background(), dsMap)
 
@@ -175,7 +175,7 @@ func TestStartDatasources_AllStart(t *testing.T) {
 func TestStartDatasources_FailedStartDropped(t *testing.T) {
 	good := &fakeDatasource{id: "good"}
 	bad := &fakeDatasource{id: "bad", startErr: errors.New("start failed")}
-	dsMap := map[string]types.Datasource[any]{"good": good, "bad": bad}
+	dsMap := map[string]types.Datasource{"good": good, "bad": bad}
 
 	result := StartDatasources(context.Background(), dsMap)
 
