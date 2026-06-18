@@ -4,30 +4,34 @@ UDB is a plugin-based runtime for driving LED matrix displays (Hub75 RGB panels 
 
 ## Features
 
-- **Plugin-based** — boards and datasources are independently loadable `.so` files
+- **Statically linked plugins** — plugins are normal Go packages compiled directly into the binary; no `.so` files, no dynamic loading
 - **Decoupled** — swap a broken data source without touching the display code, and vice versa
 - **Fast** — written in Go
-- **Extensible** — build plugins without touching the core
+- **Extensible** — build and publish plugins as normal Go modules
 - **Dev-friendly** — HTTP MJPEG preview display for developing without hardware attached
+- **Cross-compilable** — build for Raspberry Pi from macOS via `make build-pi`
 
 ## Quick Start
 
 ```bash
-# 1. Build the LED matrix C library (Linux/Raspberry Pi only)
-./scripts/setup_matrix_library.sh
+# 1. Add plugins via blank import in plugin_imports.go, e.g.:
+#    import _ "github.com/benwiebe/udb-plugin-samples"
 
-# 2. Build udb-core
-go build -o udb .
+# 2. Build
+make build
 
-# 3. Place your plugin .so files in ./plugins/{id}/{id}.so
-#    or specify a path in config.json
-
-# 4. Configure your setup (see docs/CONFIGURATION.md)
+# 3. Configure your setup (see docs/CONFIGURATION.md)
 cp config.json.example config.json
 #    On macOS or without hardware, set display.type to "http" in config.json
 
-# 5. Run
+# 4. Run
 ./udb
+```
+
+To build with plugins from the command line without editing `plugin_imports.go`:
+
+```bash
+make build PLUGINS="github.com/benwiebe/udb-plugin-samples@v0.4.0"
 ```
 
 For hardware setup and Raspberry Pi configuration, see [docs/SETUP.md](docs/SETUP.md).
@@ -43,7 +47,7 @@ UDB is configured via `config.json` in the working directory. A minimal example:
     "width": 64
   },
   "plugins": [
-    { "id": "my-plugin", "path": "./plugins/my-plugin.so" }
+    { "id": "my-plugin" }
   ],
   "boards": [
     {
@@ -54,6 +58,8 @@ UDB is configured via `config.json` in the working directory. A minimal example:
   ]
 }
 ```
+
+The `plugins` array is only needed for plugins that require configuration (API keys, settings). Plugins with no configuration can be omitted entirely.
 
 Full configuration reference: [docs/CONFIGURATION.md](docs/CONFIGURATION.md)
 
@@ -73,6 +79,7 @@ Full configuration reference: [docs/CONFIGURATION.md](docs/CONFIGURATION.md)
 |------|---------|
 | [`udb-core`](https://github.com/benwiebe/udb-core) | This repo — the runtime |
 | [`udb-plugin-library`](https://github.com/benwiebe/udb-plugin-library) | Interface contracts every plugin must implement |
+| [`udb-plugin-samples`](https://github.com/benwiebe/udb-plugin-samples) | Sample boards and datasources for reference and testing |
 
 ## Requirements
 
