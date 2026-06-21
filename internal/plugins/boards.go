@@ -31,11 +31,12 @@ func LoadBoards(pluginData PluginData, boardConfigs config.BoardsConfig) []Board
 			continue
 		}
 
-		b := typedPlugin.GetBoardMap()[boardConfig.BoardId]
-		if b == nil {
+		factory := typedPlugin.GetBoardMap()[boardConfig.BoardId]
+		if factory == nil {
 			slog.Error("plugin does not contain board", "plugin", plugin.GetName(), "board", boardConfig.BoardId)
 			continue
 		}
+		b := factory()
 
 		boards = append(boards, BoardEntry{Board: b, Config: boardConfig})
 	}

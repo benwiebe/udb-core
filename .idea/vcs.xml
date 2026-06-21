@@ -9,5 +9,6 @@
     <mapping directory="$PROJECT_DIR$/../udb-plugin-library" vcs="Git" />
     <mapping directory="$PROJECT_DIR$/../udb-plugin-nhl" vcs="Git" />
     <mapping directory="$PROJECT_DIR$/../udb-plugin-samples" vcs="Git" />
+    <mapping directory="$PROJECT_DIR$/../udb-plugin-temporal" vcs="Git" />
   </component>
 </project>

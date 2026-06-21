@@ -25,11 +25,12 @@ func LoadDatasources(pluginData PluginData, dsConfigs config.DatasourcesConfig) 
 			continue
 		}
 
-		ds := typedPlugin.GetDatasourceMap()[dsConfig.DatasourceId]
-		if ds == nil {
+		factory := typedPlugin.GetDatasourceMap()[dsConfig.DatasourceId]
+		if factory == nil {
 			slog.Error("plugin does not contain datasource", "plugin", plugin.GetName(), "datasource", dsConfig.DatasourceId)
 			continue
 		}
+		ds := factory()
 
 		datasourceMap[dsConfig.Id] = ds
 	}

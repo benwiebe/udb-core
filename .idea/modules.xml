@@ -8,6 +8,7 @@
       <module fileurl="file://$PROJECT_DIR$/../udb-plugin-library/.idea/udb-plugin-library.iml" filepath="$PROJECT_DIR$/../udb-plugin-library/.idea/udb-plugin-library.iml" />
       <module fileurl="file://$PROJECT_DIR$/../udb-plugin-nhl/.idea/udb-plugin-nhl.iml" filepath="$PROJECT_DIR$/../udb-plugin-nhl/.idea/udb-plugin-nhl.iml" />
       <module fileurl="file://$PROJECT_DIR$/../udb-plugin-samples/.idea/udb-plugin-samples.iml" filepath="$PROJECT_DIR$/../udb-plugin-samples/.idea/udb-plugin-samples.iml" />
+      <module fileurl="file://$PROJECT_DIR$/../udb-plugin-temporal/.idea/udb-plugin-temporal.iml" filepath="$PROJECT_DIR$/../udb-plugin-temporal/.idea/udb-plugin-temporal.iml" />
     </modules>
   </component>
 </project>

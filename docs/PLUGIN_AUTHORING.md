@@ -49,12 +49,12 @@ func (p *MyPlugin) Configure(cfg types.PluginConfig) error { return nil }
 
 `GetId()` must match the `id` field in the user's `config.json` plugin entry (if the plugin needs configuration). If it needs no configuration, no `config.json` entry is required at all.
 
-To expose boards, implement `UdbBoardPlugin`:
+To expose boards, implement `UdbBoardPlugin`. Return a `BoardFactory` (a `func() Board`) for each board type so the core can create a fresh instance per config entry — this is what enables multiple boards of the same type with different configs:
 
 ```go
-func (p *MyPlugin) GetBoardMap() map[string]types.Board {
-    return map[string]types.Board{
-        "my-board": NewMyBoard(),
+func (p *MyPlugin) GetBoardMap() map[string]types.BoardFactory {
+    return map[string]types.BoardFactory{
+        "my-board": func() types.Board { return &MyBoard{} },
     }
 }
 ```
@@ -62,9 +62,9 @@ func (p *MyPlugin) GetBoardMap() map[string]types.Board {
 To expose datasources, implement `UdbDatasourcePlugin`:
 
 ```go
-func (p *MyPlugin) GetDatasourceMap() map[string]types.Datasource {
-    return map[string]types.Datasource{
-        "my-datasource": &MyDatasource{},
+func (p *MyPlugin) GetDatasourceMap() map[string]types.DatasourceFactory {
+    return map[string]types.DatasourceFactory{
+        "my-datasource": func() types.Datasource { return &MyDatasource{} },
     }
 }
 ```
