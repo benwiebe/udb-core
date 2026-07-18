@@ -18,8 +18,7 @@
     {
       "id": "my-data",
       "plugin": "my-plugin",
-      "datasourceId": "my-datasource",
-      "config": {}
+      "datasourceId": "my-datasource"
     }
   ],
   "boards": [

@@ -214,16 +214,15 @@ import (
 )
 
 type SingleColourBoard struct {
-    id          string
     colour      color.Color
     cachedImage image.Image
 }
 
-func NewSingleColourBoard(id string) *SingleColourBoard {
-    return &SingleColourBoard{id: id, colour: color.White}
+func NewSingleColourBoard() *SingleColourBoard {
+    return &SingleColourBoard{colour: color.White}
 }
 
-func (b *SingleColourBoard) GetId() string   { return b.id }
+func (b *SingleColourBoard) GetId() string   { return "single-colour" }
 func (b *SingleColourBoard) GetName() string { return "Single Colour" }
 func (b *SingleColourBoard) GetSupportedDimensions() []types.BoardDimensions { return nil }
 func (b *SingleColourBoard) GetType() types.BoardType  { return types.BoardTypeStatic }
