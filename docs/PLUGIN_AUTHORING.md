@@ -256,6 +256,7 @@ type Datasource interface {
     GetId() string
     GetName() string
     GetType() string
+    Init(config json.RawMessage) error
     GetData() any
     Start(ctx context.Context) error
     DataChanged() <-chan struct{}
@@ -263,6 +264,7 @@ type Datasource interface {
 ```
 
 - **`GetType()`** — uniquely identifies what data this datasource provides. Must match the `GetDatasourceType()` of any board that uses it. See [Type String Convention](#type-string-convention).
+- **`Init(config)`** — called once after construction so the datasource can parse its JSON config. Validate config here and set up immutable state such as URLs, credentials, refresh intervals, or backend selection. Return a non-nil error to decline the datasource instance; it will be dropped before startup.
 - **`GetData()`** — returns the current cached data as `any`. Must be non-blocking. Never do network I/O here.
 - **`Start(ctx)`** — called once at startup before any board is initialized. Launch your background fetch goroutine here. Use `ctx` for cancellation — when the app shuts down (SIGINT/SIGTERM), the context is cancelled and your goroutine should exit. Return a non-nil error to signal that the datasource cannot start; it will be removed from the map and not wired to any board.
 - **`DataChanged()`** — return a channel that your datasource sends to whenever new data arrives and an immediate re-render is warranted. The scheduler selects on this channel alongside the frame timer, so a signal causes the board to re-render without waiting for the next tick. Return `nil` if you don't need push notifications — a nil channel blocks forever in a `select`, which is the correct no-op.
@@ -274,6 +276,7 @@ type WeatherDatasource struct {
     mu      sync.RWMutex
     data    WeatherData
     changed chan struct{}
+    city    string
 }
 
 func NewWeatherDatasource() *WeatherDatasource {
@@ -281,6 +284,22 @@ func NewWeatherDatasource() *WeatherDatasource {
 }
 
 func (d *WeatherDatasource) GetType() string { return "yourname/my-plugin/weather" }
+
+func (d *WeatherDatasource) Init(cfg json.RawMessage) error {
+    var parsed struct {
+        City string `json:"city"`
+    }
+    if len(cfg) > 0 {
+        if err := json.Unmarshal(cfg, &parsed); err != nil {
+            return err
+        }
+    }
+    if parsed.City == "" {
+        return fmt.Errorf("weather datasource: city is required")
+    }
+    d.city = parsed.City
+    return nil
+}
 
 func (d *WeatherDatasource) GetData() any {
     d.mu.RLock()
@@ -297,7 +316,7 @@ func (d *WeatherDatasource) Start(ctx context.Context) error {
             case <-ctx.Done():
                 return
             case <-ticker.C:
-                data, err := fetchWeatherFromAPI()
+                data, err := fetchWeatherFromAPI(d.city)
                 if err != nil {
                     continue
                 }
@@ -326,7 +345,8 @@ func (d *WeatherDatasource) DataChanged() <-chan struct{} { return d.changed }
 If your datasource's data is always fresh on demand (e.g. reading from an in-process clock), implement no-op versions:
 
 ```go
-func (d *MyDatasource) Start(_ context.Context) error { return nil }
+func (d *MyDatasource) Init(_ json.RawMessage) error   { return nil }
+func (d *MyDatasource) Start(_ context.Context) error  { return nil }
 func (d *MyDatasource) DataChanged() <-chan struct{}   { return nil }
 ```
 

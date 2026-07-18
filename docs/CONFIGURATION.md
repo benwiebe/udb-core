@@ -110,7 +110,7 @@ Named datasource instances. Boards reference these by the `id` you give them her
 | `id` | string | Yes | Your name for this datasource instance. Referenced by boards via the `datasource` field. |
 | `plugin` | string | Yes | The `id` of the plugin that provides this datasource. |
 | `datasourceId` | string | Yes | The datasource identifier within the plugin (from `GetDatasourceMap()`). |
-| `config` | object | No | Arbitrary JSON passed to the datasource during `Init()`. |
+| `config` | object | No | Arbitrary JSON passed to the datasource during `Init(config)`. |
 
 ### Example
 

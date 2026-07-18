@@ -31,6 +31,10 @@ func LoadDatasources(pluginData PluginData, dsConfigs config.DatasourcesConfig) 
 			continue
 		}
 		ds := factory()
+		if err := ds.Init(dsConfig.Config); err != nil {
+			slog.Error("failed to initialize datasource; it will not be available", "datasource", dsConfig.Id, "err", err)
+			continue
+		}
 
 		datasourceMap[dsConfig.Id] = ds
 	}

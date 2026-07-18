@@ -20,11 +20,11 @@ type fakeBoard struct {
 	initDims   types.BoardDimensions
 }
 
-func (b *fakeBoard) GetId() string                          { return b.id }
-func (b *fakeBoard) GetName() string                        { return b.id }
+func (b *fakeBoard) GetId() string                                   { return b.id }
+func (b *fakeBoard) GetName() string                                 { return b.id }
 func (b *fakeBoard) GetSupportedDimensions() []types.BoardDimensions { return nil }
-func (b *fakeBoard) GetType() types.BoardType               { return types.BoardTypeStatic }
-func (b *fakeBoard) GetDatasourceType() string              { return b.dsType }
+func (b *fakeBoard) GetType() types.BoardType                        { return types.BoardTypeStatic }
+func (b *fakeBoard) GetDatasourceType() string                       { return b.dsType }
 func (b *fakeBoard) Init(_ json.RawMessage, _ types.Datasource, dims types.BoardDimensions) error {
 	b.initCalled = true
 	b.initDims = dims
@@ -34,20 +34,96 @@ func (b *fakeBoard) Init(_ json.RawMessage, _ types.Datasource, dims types.Board
 // ── fake datasource ───────────────────────────────────────────────────────────
 
 type fakeDatasource struct {
-	id       string
-	dsType   string
-	startErr error
-	started  bool
+	id         string
+	dsType     string
+	initErr    error
+	initCalled bool
+	initConfig json.RawMessage
+	startErr   error
+	started    bool
 }
 
-func (d *fakeDatasource) GetId() string                 { return d.id }
-func (d *fakeDatasource) GetName() string               { return d.id }
-func (d *fakeDatasource) GetType() string               { return d.dsType }
+func (d *fakeDatasource) GetId() string   { return d.id }
+func (d *fakeDatasource) GetName() string { return d.id }
+func (d *fakeDatasource) GetType() string { return d.dsType }
+func (d *fakeDatasource) Init(cfg json.RawMessage) error {
+	d.initCalled = true
+	d.initConfig = cfg
+	return d.initErr
+}
 func (d *fakeDatasource) GetData() any                  { return nil }
 func (d *fakeDatasource) Start(_ context.Context) error { d.started = true; return d.startErr }
-func (d *fakeDatasource) DataChanged() <-chan struct{}   { return nil }
+func (d *fakeDatasource) DataChanged() <-chan struct{}  { return nil }
+
+type fakeDatasourcePlugin struct {
+	id   string
+	name string
+	ds   map[string]types.DatasourceFactory
+}
+
+func (p *fakeDatasourcePlugin) GetId() string                                        { return p.id }
+func (p *fakeDatasourcePlugin) GetName() string                                      { return p.name }
+func (p *fakeDatasourcePlugin) Configure(_ json.RawMessage) error                    { return nil }
+func (p *fakeDatasourcePlugin) GetDatasourceMap() map[string]types.DatasourceFactory { return p.ds }
 
 // ── WireDatasources ───────────────────────────────────────────────────────────
+
+func TestLoadDatasources_InitCalledWithConfig(t *testing.T) {
+	var created *fakeDatasource
+	pluginData := PluginData{
+		ById: PluginMap{
+			"test-plugin": &fakeDatasourcePlugin{
+				id:   "test-plugin",
+				name: "Test Plugin",
+				ds: map[string]types.DatasourceFactory{
+					"calendar": func() types.Datasource {
+						created = &fakeDatasource{id: "calendar", dsType: "type-a"}
+						return created
+					},
+				},
+			},
+		},
+	}
+	cfg := json.RawMessage(`{"url":"https://example.com/calendar.ics"}`)
+
+	result := LoadDatasources(pluginData, config.DatasourcesConfig{
+		{Id: "cal", Plugin: "test-plugin", DatasourceId: "calendar", Config: cfg},
+	})
+
+	if len(result) != 1 {
+		t.Fatalf("expected 1 datasource, got %d", len(result))
+	}
+	if created == nil || !created.initCalled {
+		t.Fatal("expected datasource Init to be called")
+	}
+	if string(created.initConfig) != string(cfg) {
+		t.Fatalf("expected datasource config %s, got %s", string(cfg), string(created.initConfig))
+	}
+}
+
+func TestLoadDatasources_FailedInitDropped(t *testing.T) {
+	pluginData := PluginData{
+		ById: PluginMap{
+			"test-plugin": &fakeDatasourcePlugin{
+				id:   "test-plugin",
+				name: "Test Plugin",
+				ds: map[string]types.DatasourceFactory{
+					"calendar": func() types.Datasource {
+						return &fakeDatasource{id: "calendar", dsType: "type-a", initErr: errors.New("bad config")}
+					},
+				},
+			},
+		},
+	}
+
+	result := LoadDatasources(pluginData, config.DatasourcesConfig{
+		{Id: "cal", Plugin: "test-plugin", DatasourceId: "calendar"},
+	})
+
+	if len(result) != 0 {
+		t.Fatalf("expected failed-init datasource to be dropped, got %d entries", len(result))
+	}
+}
 
 func TestWireDatasources_Explicit(t *testing.T) {
 	ds := &fakeDatasource{id: "ds1", dsType: "type-a"}

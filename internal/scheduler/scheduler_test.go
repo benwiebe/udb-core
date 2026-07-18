@@ -43,13 +43,15 @@ var blankImg image.Image = image.NewRGBA(image.Rect(0, 0, 1, 1))
 
 type fakeStaticBoard struct{}
 
-func (b *fakeStaticBoard) GetId() string                                                                 { return "s" }
-func (b *fakeStaticBoard) GetName() string                                                               { return "Static" }
-func (b *fakeStaticBoard) GetSupportedDimensions() []types.BoardDimensions                              { return nil }
-func (b *fakeStaticBoard) GetType() types.BoardType                                                      { return types.BoardTypeStatic }
-func (b *fakeStaticBoard) GetDatasourceType() string                                                     { return "" }
-func (b *fakeStaticBoard) Init(_ json.RawMessage, _ types.Datasource, _ types.BoardDimensions) error { return nil }
-func (b *fakeStaticBoard) Render() image.Image                                                           { return blankImg }
+func (b *fakeStaticBoard) GetId() string                                   { return "s" }
+func (b *fakeStaticBoard) GetName() string                                 { return "Static" }
+func (b *fakeStaticBoard) GetSupportedDimensions() []types.BoardDimensions { return nil }
+func (b *fakeStaticBoard) GetType() types.BoardType                        { return types.BoardTypeStatic }
+func (b *fakeStaticBoard) GetDatasourceType() string                       { return "" }
+func (b *fakeStaticBoard) Init(_ json.RawMessage, _ types.Datasource, _ types.BoardDimensions) error {
+	return nil
+}
+func (b *fakeStaticBoard) Render() image.Image { return blankImg }
 
 // ── fake animated board ───────────────────────────────────────────────────────
 
@@ -57,13 +59,15 @@ type fakeAnimatedBoard struct {
 	frames types.Animation
 }
 
-func (b *fakeAnimatedBoard) GetId() string                                                                 { return "a" }
-func (b *fakeAnimatedBoard) GetName() string                                                               { return "Animated" }
-func (b *fakeAnimatedBoard) GetSupportedDimensions() []types.BoardDimensions                              { return nil }
-func (b *fakeAnimatedBoard) GetType() types.BoardType                                                      { return types.BoardTypeAnimated }
-func (b *fakeAnimatedBoard) GetDatasourceType() string                                                     { return "" }
-func (b *fakeAnimatedBoard) Init(_ json.RawMessage, _ types.Datasource, _ types.BoardDimensions) error { return nil }
-func (b *fakeAnimatedBoard) Render() types.Animation                                                       { return b.frames }
+func (b *fakeAnimatedBoard) GetId() string                                   { return "a" }
+func (b *fakeAnimatedBoard) GetName() string                                 { return "Animated" }
+func (b *fakeAnimatedBoard) GetSupportedDimensions() []types.BoardDimensions { return nil }
+func (b *fakeAnimatedBoard) GetType() types.BoardType                        { return types.BoardTypeAnimated }
+func (b *fakeAnimatedBoard) GetDatasourceType() string                       { return "" }
+func (b *fakeAnimatedBoard) Init(_ json.RawMessage, _ types.Datasource, _ types.BoardDimensions) error {
+	return nil
+}
+func (b *fakeAnimatedBoard) Render() types.Animation { return b.frames }
 
 // ── fake dynamic board ────────────────────────────────────────────────────────
 
@@ -72,12 +76,14 @@ type fakeDynamicBoard struct {
 	renderCount   int
 }
 
-func (b *fakeDynamicBoard) GetId() string                                                                 { return "d" }
-func (b *fakeDynamicBoard) GetName() string                                                               { return "Dynamic" }
-func (b *fakeDynamicBoard) GetSupportedDimensions() []types.BoardDimensions                              { return nil }
-func (b *fakeDynamicBoard) GetType() types.BoardType                                                      { return types.BoardTypeDynamic }
-func (b *fakeDynamicBoard) GetDatasourceType() string                                                     { return "" }
-func (b *fakeDynamicBoard) Init(_ json.RawMessage, _ types.Datasource, _ types.BoardDimensions) error { return nil }
+func (b *fakeDynamicBoard) GetId() string                                   { return "d" }
+func (b *fakeDynamicBoard) GetName() string                                 { return "Dynamic" }
+func (b *fakeDynamicBoard) GetSupportedDimensions() []types.BoardDimensions { return nil }
+func (b *fakeDynamicBoard) GetType() types.BoardType                        { return types.BoardTypeDynamic }
+func (b *fakeDynamicBoard) GetDatasourceType() string                       { return "" }
+func (b *fakeDynamicBoard) Init(_ json.RawMessage, _ types.Datasource, _ types.BoardDimensions) error {
+	return nil
+}
 func (b *fakeDynamicBoard) Render() types.AnimationFrame {
 	b.renderCount++
 	return types.AnimationFrame{Img: blankImg, Duration: b.frameDuration}
@@ -96,9 +102,10 @@ func newFakeDatasource() *fakeDatasource {
 func (d *fakeDatasource) GetId() string                 { return "ds" }
 func (d *fakeDatasource) GetName() string               { return "DS" }
 func (d *fakeDatasource) GetType() string               { return "" }
+func (d *fakeDatasource) Init(_ json.RawMessage) error  { return nil }
 func (d *fakeDatasource) GetData() any                  { return nil }
 func (d *fakeDatasource) Start(_ context.Context) error { return nil }
-func (d *fakeDatasource) DataChanged() <-chan struct{}   { return d.changed }
+func (d *fakeDatasource) DataChanged() <-chan struct{}  { return d.changed }
 
 // ── helpers ───────────────────────────────────────────────────────────────────
 
