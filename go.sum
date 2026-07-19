@@ -3,8 +3,6 @@ dmitri.shuralyov.com/gpu/mtl v0.0.0-20221208032759-85de2813cf6b h1:a26Bdkl2B9PmY
 dmitri.shuralyov.com/gpu/mtl v0.0.0-20221208032759-85de2813cf6b/go.mod h1:H6x//7gZCb22OMCxBHrMx7a5I7Hp++hsVxbQ4BYO7hU=
 github.com/BurntSushi/xgb v0.0.0-20160522181843-27f122750802/go.mod h1:IVnqGOEym/WlBOVXweHU+Q+/VP0lqqI8lqeDx9IjBqo=
 github.com/BurntSushi/xgb v0.0.0-20210121224620-deaf085860bc/go.mod h1:IVnqGOEym/WlBOVXweHU+Q+/VP0lqqI8lqeDx9IjBqo=
-github.com/benwiebe/udb-plugin-library v0.5.0 h1:0LUgd53GdPP1ynKQoCjCHG/fuetoSmXh9M1pLPyDMPs=
-github.com/benwiebe/udb-plugin-library v0.5.0/go.mod h1:yIKW71q4fWdElPg6AQ60TyDJUEdrTRqwCjXdecBbAPI=
 github.com/benwiebe/udb-plugin-library v0.6.0 h1:9NlcRMRxtC2Q4dVd+gTpT8AFR+ghXlKWwEq3dsazAsY=
 github.com/benwiebe/udb-plugin-library v0.6.0/go.mod h1:yIKW71q4fWdElPg6AQ60TyDJUEdrTRqwCjXdecBbAPI=
 github.com/benwiebe/udb-plugin-samples v0.5.0 h1:QeexlifXCIDq4gbt7KoVY3bf3WC8XkVx4IHUMvaJ5BI=

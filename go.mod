@@ -6,7 +6,7 @@ require github.com/tfk1410/go-rpi-rgb-led-matrix v0.0.0-20210404121211-ed43f29cb
 
 require (
 	github.com/benwiebe/udb-plugin-library v0.6.0
-	github.com/benwiebe/udb-plugin-samples v0.5.0
+	github.com/benwiebe/udb-plugin-samples v0.5.1
 	golang.org/x/image v0.42.0
 )
 
@@ -17,7 +17,5 @@ require (
 	github.com/jezek/xgb v1.1.1 // indirect
 	github.com/mattn/go-runewidth v0.0.9 // indirect
 	github.com/nsf/termbox-go v1.1.0 // indirect
-	golang.org/x/exp/shiny v0.0.0-20250819193227-8b4c13bb791b // indirect
-	golang.org/x/mobile v0.0.0-20250813145510-f12310a0cfd9 // indirect
 	golang.org/x/sys v0.35.0 // indirect
 )
