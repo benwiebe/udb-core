@@ -9,7 +9,7 @@ import (
 	"fmt"
 	"image"
 	"image/draw"
-	"image/jpeg"
+	"image/png"
 	"log/slog"
 	"net/http"
 	"sync"
@@ -54,7 +54,7 @@ func (d *HttpDisplay) Render(img image.Image) error {
 		img = scaled
 	}
 	var buf bytes.Buffer
-	if err := jpeg.Encode(&buf, img, &jpeg.Options{Quality: 90}); err != nil {
+	if err := png.Encode(&buf, img); err != nil {
 		return err
 	}
 	frame := buf.Bytes()
@@ -94,7 +94,7 @@ func (d *HttpDisplay) streamHandler(w http.ResponseWriter, r *http.Request) {
 		case <-r.Context().Done():
 			return
 		case frame := <-ch:
-			fmt.Fprintf(w, "--frame\r\nContent-Type: image/jpeg\r\nContent-Length: %d\r\n\r\n", len(frame))
+			fmt.Fprintf(w, "--frame\r\nContent-Type: image/png\r\nContent-Length: %d\r\n\r\n", len(frame))
 			w.Write(frame)
 			fmt.Fprint(w, "\r\n")
 			if f, ok := w.(http.Flusher); ok {
