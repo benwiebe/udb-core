@@ -2,7 +2,7 @@
 # setup-cross-compile-lib.sh — cross-compile rpi-rgb-led-matrix for a target
 # triple using Zig as the C/C++ cross-compiler.
 #
-# Usage: scripts/setup-cross-compile-lib.sh <zig-target-triple>
+# Usage: scripts/setup-cross-compile-lib.sh <zig-target-triple> [cpu]
 # Example: scripts/setup-cross-compile-lib.sh aarch64-linux-gnu
 #
 # The compiled library lands in build/libs/rpi-rgb-led-matrix-<target>/
@@ -13,6 +13,7 @@
 set -euo pipefail
 
 TARGET="${1:?Usage: $0 <zig-target-triple>}"
+TARGET_CPU="${2:-}"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 LIB_DIR="$REPO_ROOT/build/libs/rpi-rgb-led-matrix-$TARGET"
@@ -35,10 +36,16 @@ sed -i.bak 's/.*RGB_SLOWDOWN_GPIO.*/DEFINE+=-DRGB_SLOWDOWN_GPIO=2/' "$LIB_DIR/li
     && rm -f "$LIB_DIR/lib/Makefile.bak"
 
 echo "Cross-compiling rpi-rgb-led-matrix for $TARGET..."
+CPU_FLAG=""
+if [ -n "$TARGET_CPU" ]; then
+    CPU_FLAG="-mcpu=$TARGET_CPU"
+fi
+
 make -C "$LIB_DIR/lib" \
-    CC="zig cc -target $TARGET" \
-    CXX="zig c++ -target $TARGET" \
+    CC="zig cc -target $TARGET $CPU_FLAG" \
+    CXX="zig c++ -target $TARGET $CPU_FLAG" \
     AR="zig ar" \
+    LTO_FLAGS="" \
     CPU_ARCH_FLAGS="" \
     -j
 

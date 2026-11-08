@@ -28,7 +28,8 @@ PLUGINS ?=
 # PLUGINS= works the same as for the native build target.
 
 ZIG_TARGET_ARM64 := aarch64-linux-gnu
-ZIG_TARGET_ARMV6 := armv6-linux-gnueabihf
+ZIG_TARGET_ARMV6 := arm-linux-gnueabihf
+ZIG_CPU_ARMV6 := arm1176jzf_s
 
 LIB_DIR_ARM64 := $(REPO_ROOT)/build/libs/rpi-rgb-led-matrix-$(ZIG_TARGET_ARM64)
 LIB_DIR_ARMV6 := $(REPO_ROOT)/build/libs/rpi-rgb-led-matrix-$(ZIG_TARGET_ARMV6)
@@ -82,8 +83,8 @@ ifneq ($(PLUGINS),)
 	./scripts/build-with-plugins.sh $(PLUGINS)
 endif
 	GOOS=linux GOARCH=arm GOARM=6 CGO_ENABLED=1 \
-	CC="zig cc -target $(ZIG_TARGET_ARMV6)" \
-	CXX="zig c++ -target $(ZIG_TARGET_ARMV6)" \
+	CC="zig cc -target $(ZIG_TARGET_ARMV6) -mcpu=$(ZIG_CPU_ARMV6)" \
+	CXX="zig c++ -target $(ZIG_TARGET_ARMV6) -mcpu=$(ZIG_CPU_ARMV6)" \
 	CGO_CFLAGS="-I$(LIB_DIR_ARMV6)/include" \
 	CGO_LDFLAGS="-L$(LIB_DIR_ARMV6)/lib -lrgbmatrix -lstdc++ -lm" \
 	go build -v -o $(OUTPUT)-linux-armv6 .
@@ -92,7 +93,7 @@ setup-cross-lib-arm64:
 	./scripts/setup-cross-compile-lib.sh $(ZIG_TARGET_ARM64)
 
 setup-cross-lib-armv6:
-	./scripts/setup-cross-compile-lib.sh $(ZIG_TARGET_ARMV6)
+	./scripts/setup-cross-compile-lib.sh $(ZIG_TARGET_ARMV6) $(ZIG_CPU_ARMV6)
 
 # ── Utilities ─────────────────────────────────────────────────────────────────
 
