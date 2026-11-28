@@ -110,7 +110,7 @@ func (b *WeatherBoard) Init(_ json.RawMessage, ds types.Datasource, dims types.B
     return nil
 }
 
-func (b *WeatherBoard) Render() types.AnimationFrame {
+func (b *WeatherBoard) Render(ctx types.RenderContext) types.AnimationFrame {
     data := b.ds.GetData().(WeatherData) // typed — no repeated assertion on unknown interface
     // ...
 }
@@ -188,10 +188,10 @@ func (b *MyDynamicBoard) Init(cfg json.RawMessage, ds types.Datasource, dims typ
     return nil
 }
 
-func (b *MyDynamicBoard) Render() types.AnimationFrame {
+func (b *MyDynamicBoard) Render(ctx types.RenderContext) types.AnimationFrame {
     data := b.ds.GetData().(MyData)
     img := image.NewRGBA(image.Rect(0, 0, b.width, b.height))
-    // draw current state using data and pre-computed layout...
+    // draw current state using data, ctx.Now, and pre-computed layout...
     return types.AnimationFrame{
         Img:      img,
         Duration: time.Second,
@@ -199,7 +199,15 @@ func (b *MyDynamicBoard) Render() types.AnimationFrame {
 }
 ```
 
-Dynamic boards that need to time a transition within each display slot can also implement the optional `types.SlotAwareDynamicBoard` interface. It embeds `types.DynamicBoard` and adds `RenderForSlot(elapsed, duration time.Duration) types.AnimationFrame`; keep implementing `Render()` for callers that only support `DynamicBoard`. The scheduler calls `RenderForSlot` instead of `Render()` when the board implements this interface and otherwise uses the existing `Render()` path. `elapsed` starts at zero on every visit and is not reset by datasource refreshes; `duration` is the configured slot length, or zero for an unlimited slot. The returned frame duration is measured from the start of the `RenderForSlot` call, so rendering time does not shift the next refresh.
+`Render` receives a `types.RenderContext`:
+
+| Field | Meaning |
+|-------|---------|
+| `Now` | The time the frame is rendered for. Use it instead of `time.Now()` so the frame is internally consistent and easy to test. |
+| `Elapsed` | Time since the board's current visit began. Zero each time the board comes on screen; not reset by datasource changes. |
+| `SlotDuration` | The configured `durationSeconds` for this visit, or zero if the board is shown indefinitely. |
+
+The returned `Duration` is measured from `ctx.Now`, so time spent rendering does not delay the next frame. The scheduler re-renders sooner if the datasource signals `DataChanged()`, and stops when the slot ends. Use `Elapsed` and `SlotDuration` for visit-relative behaviour such as restarting a scroll on each visit or changing what is shown partway through a slot.
 
 ### Full Static Board Example
 
@@ -433,7 +441,7 @@ If your board needs a datasource, declare it and reference it:
 - [ ] Board `GetDatasourceType()` matches datasource `GetType()` exactly (or returns `""`)
 - [ ] `Board.Init()` accepts `dimensions BoardDimensions` and pre-computes all layout values that depend on display size
 - [ ] `Board.Init()` does the datasource type assertion once and stores the concrete type — not inside `Render()`
-- [ ] `Board.Render()` takes no parameters — uses values pre-computed in `Init()`
+- [ ] `Render()` uses values pre-computed in `Init()`; dynamic boards take their time from `ctx.Now`, not `time.Now()`
 - [ ] `Datasource.Start(ctx)` launches any background goroutine and returns immediately; goroutine exits when `ctx` is cancelled
 - [ ] `Datasource.DataChanged()` returns a channel (buffered, size 1) if push notifications are needed, or `nil` otherwise
 - [ ] `GetData()` never blocks — background goroutine handles fetching

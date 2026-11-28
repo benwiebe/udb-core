@@ -74,7 +74,10 @@ func (b *fakeAnimatedBoard) Render() types.Animation { return b.frames }
 
 type fakeDynamicBoard struct {
 	frameDuration time.Duration
-	renderCount   int
+	// frameFor, if set, computes each frame's duration from the render context.
+	frameFor    func(types.RenderContext) time.Duration
+	renderCount int
+	contexts    []types.RenderContext
 }
 
 func (b *fakeDynamicBoard) GetId() string                                   { return "d" }
@@ -85,28 +88,14 @@ func (b *fakeDynamicBoard) GetDatasourceType() string                       { re
 func (b *fakeDynamicBoard) Init(_ json.RawMessage, _ types.Datasource, _ types.BoardDimensions) error {
 	return nil
 }
-func (b *fakeDynamicBoard) Render() types.AnimationFrame {
+func (b *fakeDynamicBoard) Render(ctx types.RenderContext) types.AnimationFrame {
 	b.renderCount++
-	return types.AnimationFrame{Img: blankImg, Duration: b.frameDuration}
-}
-
-type slotRender struct {
-	elapsed, duration time.Duration
-}
-
-type fakeSlotBoard struct {
-	fakeDynamicBoard
-	visits []slotRender
-}
-
-func (b *fakeSlotBoard) RenderForSlot(elapsed, duration time.Duration) types.AnimationFrame {
-	b.visits = append(b.visits, slotRender{elapsed, duration})
-	time.Sleep(10 * time.Millisecond) // Rendering should not shift the requested midpoint.
-	sleep := duration - elapsed
-	if elapsed < duration/2 {
-		sleep = duration/2 - elapsed
+	b.contexts = append(b.contexts, ctx)
+	d := b.frameDuration
+	if b.frameFor != nil {
+		d = b.frameFor(ctx)
 	}
-	return types.AnimationFrame{Img: blankImg, Duration: sleep}
+	return types.AnimationFrame{Img: blankImg, Duration: d}
 }
 
 // ── fake datasource ───────────────────────────────────────────────────────────
@@ -286,10 +275,18 @@ func TestDynamicBoard_ContextCancels(t *testing.T) {
 	}
 }
 
-func TestDynamicBoard_SlotTimingResetsOnEachVisit(t *testing.T) {
+func TestDynamicBoard_RenderContextResetsOnEachVisit(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		d := &fakeDisplay{}
-		board := &fakeSlotBoard{fakeDynamicBoard: fakeDynamicBoard{frameDuration: 30 * time.Second}}
+		// Request a re-render at the slot midpoint, then at the end. Rendering
+		// takes 10ms, which must not shift the requested midpoint.
+		board := &fakeDynamicBoard{frameFor: func(ctx types.RenderContext) time.Duration {
+			time.Sleep(10 * time.Millisecond)
+			if half := ctx.SlotDuration / 2; ctx.Elapsed < half {
+				return half - ctx.Elapsed
+			}
+			return ctx.SlotDuration - ctx.Elapsed
+		}}
 		ds := newFakeDatasource()
 		go func() {
 			time.Sleep(time.Second)
@@ -302,23 +299,40 @@ func TestDynamicBoard_SlotTimingResetsOnEachVisit(t *testing.T) {
 		runBoard(ctx, d, entry)
 		runBoard(ctx, d, makeEntry(&fakeStaticBoard{}, 55))
 		runBoard(ctx, d, entry)
-		want := []slotRender{
-			{0, 5 * time.Second}, {time.Second, 5 * time.Second}, {2500 * time.Millisecond, 5 * time.Second},
-			{0, 5 * time.Second}, {2500 * time.Millisecond, 5 * time.Second},
+
+		const slot = 5 * time.Second
+		want := []struct{ at, elapsed time.Duration }{
+			{0, 0}, {time.Second, time.Second}, {2500 * time.Millisecond, 2500 * time.Millisecond},
+			{60 * time.Second, 0}, {62500 * time.Millisecond, 2500 * time.Millisecond},
 		}
-		if board.renderCount != 0 {
-			t.Errorf("legacy render called %d times, want 0", board.renderCount)
+		if len(board.contexts) != len(want) {
+			t.Fatalf("got %d renders %v, want %d", len(board.contexts), board.contexts, len(want))
 		}
-		if len(board.visits) != len(want) {
-			t.Fatalf("slot renders = %v, want %v", board.visits, want)
-		}
-		for i, got := range board.visits {
-			if got != want[i] {
-				t.Errorf("slot render %d = %v, want %v", i, got, want[i])
+		for i, got := range board.contexts {
+			if at := got.Now.Sub(start); at != want[i].at || got.Elapsed != want[i].elapsed || got.SlotDuration != slot {
+				t.Errorf("render %d: Now=start+%v Elapsed=%v SlotDuration=%v, want start+%v, %v, %v",
+					i, at, got.Elapsed, got.SlotDuration, want[i].at, want[i].elapsed, slot)
 			}
 		}
 		if got := time.Since(start); got != 65*time.Second {
 			t.Errorf("rotation elapsed = %v, want 65s", got)
+		}
+	})
+}
+
+func TestDynamicBoard_UnlimitedSlotHasZeroDuration(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		board := &fakeDynamicBoard{frameDuration: time.Second}
+		ctx, cancel := context.WithTimeout(context.Background(), 2500*time.Millisecond)
+		defer cancel()
+		runBoard(ctx, &fakeDisplay{}, makeEntry(board, 0))
+		if len(board.contexts) != 3 {
+			t.Fatalf("got %d renders, want 3", len(board.contexts))
+		}
+		for i, got := range board.contexts {
+			if got.SlotDuration != 0 || got.Elapsed != time.Duration(i)*time.Second {
+				t.Errorf("render %d: Elapsed=%v SlotDuration=%v, want %v, 0", i, got.Elapsed, got.SlotDuration, time.Duration(i)*time.Second)
+			}
 		}
 	})
 }

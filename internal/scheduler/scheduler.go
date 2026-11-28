@@ -86,23 +86,19 @@ func runBoard(ctx context.Context, d display.Display, entry plugins.BoardEntry) 
 		if entry.Datasource != nil {
 			changed = entry.Datasource.DataChanged()
 		}
-		slotBoard, slotAware := dynBoard.(types.SlotAwareDynamicBoard)
 		started := time.Now()
 		deadline := started.Add(duration)
-		for frameStart := started; ctx.Err() == nil && (duration == 0 || frameStart.Before(deadline)); frameStart = time.Now() {
-			var frame types.AnimationFrame
-			if slotAware {
-				frame = slotBoard.RenderForSlot(frameStart.Sub(started), duration)
-			} else {
-				frame = dynBoard.Render()
-			}
+		for now := started; ctx.Err() == nil && (duration == 0 || now.Before(deadline)); now = time.Now() {
+			frame := dynBoard.Render(types.RenderContext{
+				Now:          now,
+				Elapsed:      now.Sub(started),
+				SlotDuration: duration,
+			})
 			if err := d.Render(frame.Img); err != nil {
 				slog.Error("render error", "board", entry.Config.BoardId, "err", err)
 			}
-			sleep := frame.Duration
-			if slotAware {
-				sleep = time.Until(frameStart.Add(sleep))
-			}
+			// Frame duration is measured from the render time, so slow renders don't drift.
+			sleep := time.Until(now.Add(frame.Duration))
 			if duration > 0 {
 				if remaining := time.Until(deadline); remaining < sleep {
 					sleep = remaining

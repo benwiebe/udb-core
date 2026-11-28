@@ -95,7 +95,9 @@ The `plugin_imports.go` file is managed by udb-builder. Developers can also edit
 |------------|----------------|
 | **Static** | `Render()` called once; result held on display for `durationSeconds` |
 | **Animated** | `Render()` returns a full `[]AnimationFrame`; frames are cycled in order until duration elapses (or indefinitely if `durationSeconds` is 0) |
-| **Dynamic** | `Render()` is called repeatedly in a tight loop; each call returns one `AnimationFrame` whose `.Duration` controls the sleep between frames; continues until duration elapses |
+| **Dynamic** | `Render(ctx)` is called repeatedly; each call returns one `AnimationFrame` whose `.Duration`, measured from `ctx.Now`, controls when the next frame is rendered; continues until duration elapses |
+
+Dynamic boards receive a `RenderContext` with the frame time (`Now`), the time since the visit began (`Elapsed`), and the configured slot length (`SlotDuration`, zero if unlimited). Boards use it for visit-relative behaviour without tracking scheduler state themselves; the scheduler remains the only component that decides which board is on screen and for how long.
 
 For dynamic boards, the scheduler also listens on the datasource's `DataChanged()` channel. If the datasource signals a change, the board is re-rendered immediately rather than waiting for the frame timer to expire. Datasources that return `nil` from `DataChanged()` opt out of this — a nil channel blocks forever in a `select`, which is the correct no-op.
 
@@ -155,7 +157,7 @@ board.Init(config, datasource, dimensions)  ← board pre-computes layout (font 
 datasource.GetData()  ◄── called by board inside Render(); must return cached value instantly
     │
     ▼
-board.Render()             ← no dimensions parameter; uses values pre-computed in Init()
+board.Render(ctx)          ← dynamic boards get frame time + slot timing; layout comes from Init()
     │  constructs image.Image from cached data
     ▼
 display.Render(img)
