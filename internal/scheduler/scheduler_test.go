@@ -6,6 +6,7 @@ import (
 	"image"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/benwiebe/udb-core/internal/config"
@@ -87,6 +88,25 @@ func (b *fakeDynamicBoard) Init(_ json.RawMessage, _ types.Datasource, _ types.B
 func (b *fakeDynamicBoard) Render() types.AnimationFrame {
 	b.renderCount++
 	return types.AnimationFrame{Img: blankImg, Duration: b.frameDuration}
+}
+
+type slotRender struct {
+	elapsed, duration time.Duration
+}
+
+type fakeSlotBoard struct {
+	fakeDynamicBoard
+	visits []slotRender
+}
+
+func (b *fakeSlotBoard) RenderForSlot(elapsed, duration time.Duration) types.AnimationFrame {
+	b.visits = append(b.visits, slotRender{elapsed, duration})
+	time.Sleep(10 * time.Millisecond) // Rendering should not shift the requested midpoint.
+	sleep := duration - elapsed
+	if elapsed < duration/2 {
+		sleep = duration/2 - elapsed
+	}
+	return types.AnimationFrame{Img: blankImg, Duration: sleep}
 }
 
 // ── fake datasource ───────────────────────────────────────────────────────────
@@ -264,6 +284,43 @@ func TestDynamicBoard_ContextCancels(t *testing.T) {
 	case <-time.After(500 * time.Millisecond):
 		t.Fatal("runBoard did not exit after context cancellation")
 	}
+}
+
+func TestDynamicBoard_SlotTimingResetsOnEachVisit(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		d := &fakeDisplay{}
+		board := &fakeSlotBoard{fakeDynamicBoard: fakeDynamicBoard{frameDuration: 30 * time.Second}}
+		ds := newFakeDatasource()
+		go func() {
+			time.Sleep(time.Second)
+			ds.changed <- struct{}{}
+		}()
+
+		ctx := context.Background()
+		entry := makeEntryWithDS(board, 5, ds)
+		start := time.Now()
+		runBoard(ctx, d, entry)
+		runBoard(ctx, d, makeEntry(&fakeStaticBoard{}, 55))
+		runBoard(ctx, d, entry)
+		want := []slotRender{
+			{0, 5 * time.Second}, {time.Second, 5 * time.Second}, {2500 * time.Millisecond, 5 * time.Second},
+			{0, 5 * time.Second}, {2500 * time.Millisecond, 5 * time.Second},
+		}
+		if board.renderCount != 0 {
+			t.Errorf("legacy render called %d times, want 0", board.renderCount)
+		}
+		if len(board.visits) != len(want) {
+			t.Fatalf("slot renders = %v, want %v", board.visits, want)
+		}
+		for i, got := range board.visits {
+			if got != want[i] {
+				t.Errorf("slot render %d = %v, want %v", i, got, want[i])
+			}
+		}
+		if got := time.Since(start); got != 65*time.Second {
+			t.Errorf("rotation elapsed = %v, want 65s", got)
+		}
+	})
 }
 
 // ── Run() tests ───────────────────────────────────────────────────────────────
