@@ -199,7 +199,7 @@ func (b *MyDynamicBoard) Render() types.AnimationFrame {
 }
 ```
 
-Dynamic boards that need to time a transition within each display slot can also implement `RenderForSlot(elapsed, duration time.Duration) types.AnimationFrame`. The scheduler calls it instead of `Render()` when available. `elapsed` starts at zero on every visit and is not reset by datasource refreshes; `duration` is the configured slot length, or zero for an unlimited slot. For this method, the returned frame duration is measured from the start of the render call, so rendering time does not shift the next refresh. Keep implementing `Render()` for callers without slot timing.
+Dynamic boards that need to time a transition within each display slot can also implement the optional `types.SlotAwareDynamicBoard` interface. It embeds `types.DynamicBoard` and adds `RenderForSlot(elapsed, duration time.Duration) types.AnimationFrame`; keep implementing `Render()` for callers that only support `DynamicBoard`. The scheduler calls `RenderForSlot` instead of `Render()` when the board implements this interface and otherwise uses the existing `Render()` path. `elapsed` starts at zero on every visit and is not reset by datasource refreshes; `duration` is the configured slot length, or zero for an unlimited slot. The returned frame duration is measured from the start of the `RenderForSlot` call, so rendering time does not shift the next refresh.
 
 ### Full Static Board Example
 

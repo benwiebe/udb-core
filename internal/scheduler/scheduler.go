@@ -86,9 +86,7 @@ func runBoard(ctx context.Context, d display.Display, entry plugins.BoardEntry) 
 		if entry.Datasource != nil {
 			changed = entry.Datasource.DataChanged()
 		}
-		slotBoard, slotAware := dynBoard.(interface {
-			RenderForSlot(elapsed, duration time.Duration) types.AnimationFrame
-		})
+		slotBoard, slotAware := dynBoard.(types.SlotAwareDynamicBoard)
 		started := time.Now()
 		deadline := started.Add(duration)
 		for frameStart := started; ctx.Err() == nil && (duration == 0 || frameStart.Before(deadline)); frameStart = time.Now() {
