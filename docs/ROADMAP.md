@@ -30,13 +30,72 @@ Config changes (which boards to show, timings, datasource settings) hot-reload w
 
 An embedded LAN-only web server for managing UDB without SSH.
 
-**Planned features:**
-- Live config editing with hot-reload (no restart needed for config-only changes)
-- Binary upload for plugin updates (triggers atomic swap + systemd restart)
-- Display preview (MJPEG stream, already partially implemented via `http` display type)
-- Board/datasource status and logs
+### Core Features
+- **Live Config Editing:** Edit `config.json` with hot-reload (no restart needed for config-only changes).
+- **Binary Upload:** Web-based upload for plugin updates (triggers atomic swap + systemd restart via a `NOPASSWD` sudoers entry).
+- **Live Display Preview:** Real-time MJPEG stream or canvas preview of what the panel is drawing.
+- **System Status & Operations Dashboard:** Real-time view of active rotation, current showing board, display power state (Active / Dimmed / Sleep), CPU load, memory, and board temperature.
+- **Hardware Registry View:** Visual mapping of all assigned GPIO pins and I2C addresses, showing active claims and verifying no conflicts.
 
-One `NOPASSWD` sudoers entry is needed for `systemctl restart udb`.
+### Ephemeral Runtime Controls vs. Persistent Config
+
+Certain user adjustments — such as applying a +15 second sync delay on a live sports board to match a TV broadcast feed, temporarily holding/freezing a rotation, or toggling a team filter — are ephemeral. Writing these frequent tweaks to `config.json` would cause unnecessary SD card / flash wear and clunky configuration management.
+
+The web management UI architecture supports two tiers of state:
+1. **Ephemeral Runtime State (In-Memory):** Adjustments applied directly to running plugins and the core scheduler at runtime without touching the filesystem.
+2. **"Save as Default" Option:** When a user wants a runtime tweak to persist across reboots, the UI provides a one-click action to snapshot current runtime settings into `config.json`.
+
+```
+┌────────────────────────────────────────────────────────────────────────┐
+│                          Web Management UI                             │
+│       (Embedded lightweight HTTP / WebSocket / REST Server)            │
+└───────────────────┬────────────────────────────────┬───────────────────┘
+                    │                                │
+                    ▼                                ▼
+       [ Ephemeral Runtime State ]         [ Persistent Configuration ]
+       - Sports feed delay (+12s)          - Board order & timings
+       - Manual sleep / wake toggle        - Datasource credentials & URLs
+       - Freeze / skip rotation            - Hardware pinout assignments
+       - "Save current as default" ────────► Writes to config.json
+```
+
+### Plugin Runtime Control API (`Controllable`)
+
+To allow plugins (like a live sports datasource or game board) to expose custom controls to the web UI without Core needing plugin-specific frontend code, plugins can implement a declarative `Controllable` interface:
+
+```go
+type ControlType string
+
+const (
+    ControlNumber ControlType = "number" // e.g. delay slider / stepper (-60s to +60s)
+    ControlToggle ControlType = "toggle" // e.g. spoiler-free mode on/off
+    ControlButton ControlType = "button" // e.g. "Force Refresh", "Test Celebration"
+    ControlSelect ControlType = "select" // e.g. select active team
+)
+
+type ControlDefinition struct {
+    Key     string      `json:"key"`
+    Label   string      `json:"label"`
+    Type    ControlType `json:"type"`
+    Default any         `json:"default"`
+    Current any         `json:"current"`
+    Min     *float64    `json:"min,omitempty"`
+    Max     *float64    `json:"max,omitempty"`
+    Step    *float64    `json:"step,omitempty"`
+    Options []string    `json:"options,omitempty"`
+}
+
+type Controllable interface {
+    GetControls() []ControlDefinition
+    SetControl(key string, value any) error
+}
+```
+
+**How it works in practice:**
+- A sports plugin exports a control definition: `{ Key: "stream_delay_seconds", Label: "TV Sync Delay (s)", Type: "number", Min: -60, Max: 60, Step: 1 }`.
+- The Web UI queries `GET /api/plugins/controls` and dynamically renders a slider/stepper widget.
+- When adjusted by the user, the UI sends `POST /api/plugins/nhl-live/controls {"stream_delay_seconds": 15}`.
+- The plugin adjusts its internal event buffer or poll offset on the fly.
 
 ---
 
@@ -297,6 +356,73 @@ Alert boards are not part of any rotation. They are triggered by an event from a
     }
   ]
 }
+```
+
+---
+
+## Sound Output & Auxiliary Actuators (Audio & GPIO Outputs)
+
+In addition to visual rendering on the LED panel, UDB can trigger sound playback and physical actuators (e.g. goal horns, alert buzzers, strobe lights, relays) in response to datasource events.
+
+### Sound Output & Display Driver Constraints
+
+On single-board computers (like the Raspberry Pi), driving HUB75 LED matrices requires high-precision hardware timers (PWM / PCM) and direct memory access (DMA) to refresh the display without visual flicker. This imposes specific hardware constraints on audio:
+
+1. **Onboard 3.5mm Analog Audio (Incompatible):**
+   - The Raspberry Pi's onboard headphone jack relies on the same hardware PWM clock peripheral used by HUB75 drivers (`rpi-rgb-led-matrix`).
+   - Running HUB75 requires disabling the onboard analog audio driver (`dtparam=audio=off` / blacklisting `snd_bcm2835`). Attempting to use analog audio causes severe display corruption and flickering.
+2. **I2S DACs (GPIO Conflict):**
+   - Digital I2S sound cards (e.g. MAX98357A amplifiers) require GPIO 18 (PCM CLK), GPIO 19 (PCM FS), and GPIO 21 (PCM DIN).
+   - Standard HUB75 HATs/Bonnets already claim GPIO 18 for hardware PWM clocking/brightness control, causing a physical pin conflict.
+
+### Supported Audio Solutions
+
+- **USB Audio (Recommended):** Standard USB audio adapters, USB mini-speakers, or USB DACs operate over the USB host controller and use the ALSA USB-Audio driver. They have **zero GPIO or hardware timer conflicts** with the display. UDB Core can play audio sound bites (`.wav` / `.mp3`) directly to ALSA for goal sirens, alert chimes, or alarm tones.
+- **Bluetooth Audio:** Streaming audio over Bluetooth to external soundbars or smart speakers.
+
+### Auxiliary Outputs via GPIO (Buzzers, LEDs, Relays, Strobes)
+
+Auxiliary physical actuators are supported and managed through Core's centralized hardware resource arbitration:
+
+- **Active Piezo Buzzers:** Require a single digital output pin (`HIGH`/`LOW`) to sound beeps, goal horns, or alert chirps.
+- **Notification Strobes & Relays:** Drive status LEDs, goal-light strobes, or relays triggering external 12V lighting.
+
+#### Declaring Auxiliary Outputs
+
+Plugins declare output requirements via `HardwareRequirement` with `DirectionOutput`:
+
+```go
+type HardwareRequirement struct {
+    Name      string          // e.g. "goal_buzzer"
+    Type      ResourceType    // ResourceGPIO
+    Direction PinDirection   // DirectionOutput
+}
+```
+
+Users map logical outputs to physical pins in `config.json`:
+
+```json
+{
+  "hardware_outputs": {
+    "goal_buzzer": { "type": "gpio", "pin": 24 },
+    "alert_strobe": { "type": "gpio", "pin": 25 }
+  }
+}
+```
+
+Core verifies that configured pins do not collide with HUB75 display lines and injects a managed `GPIOPin` handle supporting `.Write(bool)` operations.
+
+### Multi-Actuator Event Fan-Out
+
+Sound and auxiliary outputs hook directly into the **Unified Event Bus**, allowing a single event to fan out across multiple sensory outputs:
+
+```
+[ NHL Datasource ] ──► (Event: "goal_scored") ──► [ Unified Event Bus ]
+                                                           │
+                      ┌────────────────────────────────────┼────────────────────────────────────┐
+                      ▼                                    ▼                                    ▼
+             [ Alert Engine ]                     [ Audio Actuator ]                   [ GPIO Actuator ]
+     (Switches display to Goal Board)        (Plays siren.wav on USB Audio)       (Pulses GPIO 24 Buzzer for 3s)
 ```
 
 ---
