@@ -12,5 +12,6 @@
     <orderEntry type="module" module-name="udb-builder" />
     <orderEntry type="module" module-name="udb-plugin-cfl" />
     <orderEntry type="module" module-name="udb-plugin-temporal" />
+    <orderEntry type="module" module-name="udb-plugin-flights" />
   </component>
 </module>

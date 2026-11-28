@@ -5,6 +5,7 @@
       <module fileurl="file://$PROJECT_DIR$/../udb-builder/.idea/udb-builder.iml" filepath="$PROJECT_DIR$/../udb-builder/.idea/udb-builder.iml" />
       <module fileurl="file://$PROJECT_DIR$/.idea/udb-core.iml" filepath="$PROJECT_DIR$/.idea/udb-core.iml" />
       <module fileurl="file://$PROJECT_DIR$/../udb-plugin-cfl/.idea/udb-plugin-cfl.iml" filepath="$PROJECT_DIR$/../udb-plugin-cfl/.idea/udb-plugin-cfl.iml" />
+      <module fileurl="file://$PROJECT_DIR$/../udb-plugin-flights/.idea/udb-plugin-flights.iml" filepath="$PROJECT_DIR$/../udb-plugin-flights/.idea/udb-plugin-flights.iml" />
       <module fileurl="file://$PROJECT_DIR$/../udb-plugin-library/.idea/udb-plugin-library.iml" filepath="$PROJECT_DIR$/../udb-plugin-library/.idea/udb-plugin-library.iml" />
       <module fileurl="file://$PROJECT_DIR$/../udb-plugin-nhl/.idea/udb-plugin-nhl.iml" filepath="$PROJECT_DIR$/../udb-plugin-nhl/.idea/udb-plugin-nhl.iml" />
       <module fileurl="file://$PROJECT_DIR$/../udb-plugin-samples/.idea/udb-plugin-samples.iml" filepath="$PROJECT_DIR$/../udb-plugin-samples/.idea/udb-plugin-samples.iml" />

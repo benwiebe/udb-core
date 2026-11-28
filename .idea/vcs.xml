@@ -5,6 +5,7 @@
     <mapping directory="$PROJECT_DIR$/../udb-builder" vcs="Git" />
     <mapping directory="$PROJECT_DIR$/build/libs/rpi-rgb-led-matrix-aarch64-linux-gnu" vcs="Git" />
     <mapping directory="$PROJECT_DIR$/../udb-plugin-cfl" vcs="Git" />
+    <mapping directory="$PROJECT_DIR$/../udb-plugin-flights" vcs="Git" />
     <mapping directory="$PROJECT_DIR$/../udb-plugin-library" vcs="Git" />
     <mapping directory="$PROJECT_DIR$/../udb-plugin-nhl" vcs="Git" />
     <mapping directory="$PROJECT_DIR$/../udb-plugin-samples" vcs="Git" />
