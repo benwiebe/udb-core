@@ -1,6 +1,6 @@
 # Configuration Reference
 
-UDB is configured via `config.json` in the working directory. You can specify an alternate path by setting a custom config loader path in your startup script.
+UDB reads `config.json` from the working directory.
 
 ## Top-Level Structure
 
@@ -24,17 +24,18 @@ Controls the physical (or virtual) display.
 | `type` | string | No | `hub75` on Linux, `stub` elsewhere | Display backend to use. See [Display Types](#display-types). |
 | `width` | int | Yes | — | Panel width in pixels |
 | `height` | int | Yes | — | Panel height in pixels |
-| `brightness` | int | No | Library default (~100) | Brightness 0–100. Hardware display only. |
+| `brightness` | int | No | `100` | Brightness from 1 to 100. Hardware display only. |
 | `gpio_mapping` | string | No | `"regular"` | GPIO wiring layout. See [GPIO Mappings](#gpio-mappings). |
 | `scale` | int | No | `1` | Pixel scale multiplier for the `http` display. A value of `4` makes each LED pixel 4×4 in the browser preview. |
+| `disable_hardware_pulsing` | bool | No | `false` | Disable hardware-generated pulses for the `hub75` display. |
 
 ### Display Types
 
 | Value | Platform | Description |
 |-------|----------|-------------|
 | `hub75` | Linux only | Real Hub75 LED matrix hardware |
-| `http` | Any | MJPEG stream at `http://localhost:8080`. Use `scale` to get a better feel for the blocky LED aesthetic. |
-| `stub` | Any | No-op; logs render calls to stdout |
+| `http` | Any | Browser preview at `http://localhost:8080` that streams PNG frames. |
+| `stub` | Any | No-op display for testing without hardware. |
 
 ### GPIO Mappings
 
@@ -43,8 +44,8 @@ These correspond directly to the `HardwareMapping` values in [hzeller/rpi-rgb-le
 | Value | Description |
 |-------|-------------|
 | `regular` | Direct GPIO wiring (default) |
-| `adafruit-hat` | Adafruit RGB Matrix Bonnet / HAT |
-| `adafruit-hat-pwm` | Adafruit RGB Matrix Bonnet with PWM (better brightness control) |
+| `adafruit-hat` | Stock Adafruit RGB Matrix Bonnet or HAT |
+| `adafruit-hat-pwm` | Adafruit Bonnet or HAT with the anti-flicker hardware modification |
 | `regular-pi1` | Original Pi 1 pin layout |
 | `classic` | Older wiring variant |
 | `classic-pi1` | Older wiring, Pi 1 |
@@ -57,7 +58,7 @@ These correspond directly to the `HardwareMapping` values in [hzeller/rpi-rgb-le
   "width": 64,
   "height": 32,
   "brightness": 80,
-  "gpio_mapping": "adafruit-hat-pwm"
+  "gpio_mapping": "adafruit-hat"
 }
 ```
 
@@ -76,28 +77,12 @@ Development example with pixel scale:
 
 ## `plugins`
 
-An array of plugins to load. Each plugin is a compiled `.so` file.
+Optional settings for plugins compiled into UDB. The default build includes Samples and Temporal. Both can omit their top-level `plugins` entries. Refer to compiled plugins by ID in `boards` and `datasources`.
 
 | Field | Type | Required | Description |
 |-------|------|----------|-------------|
 | `id` | string | Yes | Unique identifier for this plugin. Used to reference the plugin from boards and datasources. Must match `GetId()` in the plugin. |
-| `path` | string | No | Path to the `.so` file. If omitted, defaults to `./plugins/{id}/{id}.so`. |
-| `config` | object | No | Arbitrary JSON passed to the plugin's `Configure()` method at load time. |
-
-### Example
-
-```json
-"plugins": [
-  {
-    "id": "nhl-plugin",
-    "path": "./plugins/nhl-plugin.so",
-    "config": { "apiKey": "..." }
-  },
-  {
-    "id": "clock-plugin"
-  }
-]
-```
+| `config` | object | No | Plugin-specific settings passed to `Configure()` at startup. |
 
 ---
 
@@ -117,10 +102,9 @@ Named datasource instances. Boards reference these by the `id` you give them her
 ```json
 "datasources": [
   {
-    "id": "wpg-jets",
-    "plugin": "nhl-plugin",
-    "datasourceId": "nhl-live-scores",
-    "config": { "team": "WPG" }
+    "id": "local-time",
+    "plugin": "udb-plugin-temporal",
+    "datasourceId": "current-time"
   }
 ]
 ```
@@ -145,7 +129,7 @@ The ordered list of boards to display. UDB cycles through them in sequence.
 |------------|--------------------------------------------------|
 | `static` | Renders once then immediately advances to the next board. The image is shown for only one display cycle before the loop moves on. |
 | `animated` | Plays through all frames exactly once, then advances to the next board. |
-| `dynamic` | Loops indefinitely, calling `Render()` on each frame tick, until the process is stopped. Only useful if it's the only board in the list. |
+| `dynamic` | Renders frames indefinitely until the process stops. Set a positive duration to advance to another board. |
 
 For `static` and `animated` boards, set `durationSeconds` to control how long they hold before advancing.
 
@@ -154,15 +138,15 @@ For `static` and `animated` boards, set `durationSeconds` to control how long th
 ```json
 "boards": [
   {
-    "plugin": "nhl-plugin",
-    "boardId": "scoreboard",
-    "durationSeconds": 30,
-    "datasource": "wpg-jets"
+    "plugin": "udb-plugin-samples",
+    "boardId": "rainbow",
+    "durationSeconds": 5
   },
   {
-    "plugin": "clock-plugin",
-    "boardId": "clock",
-    "durationSeconds": 10
+    "plugin": "udb-plugin-temporal",
+    "boardId": "clock-date",
+    "durationSeconds": 10,
+    "datasource": "local-time"
   }
 ]
 ```
@@ -177,44 +161,4 @@ If a board's `datasource` field is omitted, UDB compares the board's required da
 
 ## Complete Example
 
-```json
-{
-  "display": {
-    "type": "hub75",
-    "width": 64,
-    "height": 32,
-    "brightness": 80,
-    "gpio_mapping": "adafruit-hat-pwm"
-  },
-  "plugins": [
-    {
-      "id": "nhl-plugin",
-      "path": "./plugins/nhl-plugin.so"
-    },
-    {
-      "id": "clock-plugin"
-    }
-  ],
-  "datasources": [
-    {
-      "id": "wpg-jets",
-      "plugin": "nhl-plugin",
-      "datasourceId": "nhl-live-scores",
-      "config": { "team": "WPG" }
-    }
-  ],
-  "boards": [
-    {
-      "plugin": "nhl-plugin",
-      "boardId": "scoreboard",
-      "durationSeconds": 30,
-      "datasource": "wpg-jets"
-    },
-    {
-      "plugin": "clock-plugin",
-      "boardId": "clock",
-      "durationSeconds": 10
-    }
-  ]
-}
-```
+Copy [config.json.example](../config.json.example) to `config.json` for a rotation using both default plugins. It displays a rainbow for five seconds, then the Pi's local time and date for ten seconds. The example is set up for a 64×32 HUB75 panel with a stock Adafruit Bonnet or HAT. Set `display.type` to `http` to preview the same rotation in a browser.

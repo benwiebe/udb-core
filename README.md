@@ -4,60 +4,27 @@ UDB is a plugin-based runtime for driving LED matrix displays (Hub75 RGB panels 
 
 ## Features
 
-- **Statically linked plugins** — plugins are normal Go packages compiled directly into the binary; no `.so` files, no dynamic loading
+- **Statically linked plugins** — plugins are normal Go packages compiled directly into the binary
 - **Decoupled** — swap a broken data source without touching the display code, and vice versa
 - **Fast** — written in Go
 - **Extensible** — build and publish plugins as normal Go modules
-- **Dev-friendly** — HTTP MJPEG preview display for developing without hardware attached
+- **Dev-friendly** — HTTP preview display for developing without hardware attached
 - **Cross-compilable** — build for Raspberry Pi from macOS via `make build-pi`
 
 ## Quick Start
 
+The default build includes Samples and Temporal. For a fresh checkout, build and copy the example configuration.
+
 ```bash
-# 1. Add plugins via blank import in plugin_imports.go, e.g.:
-#    import _ "github.com/benwiebe/udb-plugin-samples"
-
-# 2. Build
-make build
-
-# 3. Configure your setup (see docs/CONFIGURATION.md)
+GOWORK=off make build
 cp config.json.example config.json
-#    On macOS or without hardware, set display.type to "http" in config.json
-
-# 4. Run
-./udb
 ```
 
-To build with plugins from the command line without editing `plugin_imports.go`:
-
-```bash
-make build PLUGINS="github.com/benwiebe/udb-plugin-samples@v0.4.0"
-```
-
-For hardware setup and Raspberry Pi configuration, see [docs/SETUP.md](docs/SETUP.md).
+Adjust the panel dimensions and GPIO mapping for your hardware, then run `sudo ./udb` on the Pi. To preview in a browser, set `display.type` to `http`, run `./udb`, and open `http://localhost:8080`. See the [setup guide](docs/SETUP.md) for the native Pi Zero 2 W build and wiring instructions.
 
 ## Configuration
 
-UDB is configured via `config.json` in the working directory. A minimal example:
-
-```json
-{
-  "display": {
-    "height": 32,
-    "width": 64
-  },
-  "plugins": [
-    { "id": "my-plugin" }
-  ],
-  "boards": [
-    {
-      "plugin": "my-plugin",
-      "boardId": "my-board",
-      "durationSeconds": 30
-    }
-  ]
-}
-```
+UDB reads `config.json` from the working directory. The [example config](config.json.example) rotates between a rainbow and a local clock and date.
 
 The `plugins` array is only needed for plugins that require configuration (API keys, settings). Plugins with no configuration can be omitted entirely.
 
@@ -83,9 +50,9 @@ Full configuration reference: [docs/CONFIGURATION.md](docs/CONFIGURATION.md)
 
 ## Requirements
 
-- **Hardware**: Raspberry Pi 4 (2 GB RAM minimum; 4 GB recommended) with a Hub75 LED matrix panel
+- **Hardware**: Raspberry Pi with a HUB75 LED matrix panel. See the supported models in the [setup guide](docs/SETUP.md#hardware-requirements).
 - **OS**: Raspberry Pi OS (64-bit recommended)
-- **Go**: 1.21 or later (for building from source)
+- **Go**: 1.26.1 or later (for building from source)
 - **Development** (no hardware): macOS or Linux with Go installed; use the `http` display type to preview output in a browser
 
 ## License

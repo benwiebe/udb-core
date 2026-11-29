@@ -4,29 +4,26 @@
     "width": 64,
     "height": 32,
     "brightness": 80,
-    "gpio_mapping": "adafruit-hat-pwm"
+    "gpio_mapping": "adafruit-hat"
   },
-  "plugins": [
-    {
-      "id": "my-plugin",
-      "config": {
-        "api_key": "your-api-key"
-      }
-    }
-  ],
   "datasources": [
     {
-      "id": "my-data",
-      "plugin": "my-plugin",
-      "datasourceId": "my-datasource"
+      "id": "local-time",
+      "plugin": "udb-plugin-temporal",
+      "datasourceId": "current-time"
     }
   ],
   "boards": [
     {
-      "plugin": "my-plugin",
-      "boardId": "my-board",
-      "durationSeconds": 30,
-      "datasource": "my-data"
+      "plugin": "udb-plugin-samples",
+      "boardId": "rainbow",
+      "durationSeconds": 5
+    },
+    {
+      "plugin": "udb-plugin-temporal",
+      "boardId": "clock-date",
+      "durationSeconds": 10,
+      "datasource": "local-time"
     }
   ]
 }

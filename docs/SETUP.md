@@ -4,17 +4,15 @@
 
 | Component | Requirement |
 |-----------|-------------|
-| Raspberry Pi | Pi 4 (2 GB minimum; 4 GB recommended). Pi 3B+ works for simple boards. |
+| Raspberry Pi | Pi Zero 2 W or Pi 3B+ for simple boards. A Pi 4 or Pi 5 provides more headroom for heavier plugins. |
 | LED Matrix | Hub75-compatible RGB panel (32×64, 64×64, 64×128, etc.) |
 | Power supply | 5V, sufficient amperage for your panel size (typically 4–10A) |
 | HAT (optional) | [Adafruit RGB Matrix Bonnet](https://www.adafruit.com/product/3211) or HAT simplifies wiring |
 | OS | Raspberry Pi OS (64-bit recommended), Bookworm or later |
 
-The Pi 5 also works and offers headroom for heavy plugins, but is not required.
-
 ## Development (No Hardware)
 
-You can develop and test boards on any machine — macOS, Linux, or Windows (without plugin loading, which requires Linux) — using the `http` display type, which streams an MJPEG preview to a browser.
+Use the `http` display type to preview boards in a browser without a matrix panel. Build with `GOWORK=off make build`. The default plugins are compiled into the binary on macOS and Linux.
 
 Set your display config to:
 
@@ -29,59 +27,28 @@ Set your display config to:
 
 Then open `http://localhost:8080` in a browser after starting UDB. The `scale` field multiplies each LED pixel to better simulate the blocky appearance of real hardware.
 
-Note: Go's `plugin` package requires Linux for loading `.so` files at runtime. Plugin development and testing requires Linux (or a Linux VM/container).
-
 ## Building from Source
 
-### Prerequisites
+### Native build on a Pi Zero 2 W
 
-- Go 1.21 or later
-- Git
-- On Linux: GCC (for CGo when targeting `hub75` display)
+These commands assume 64-bit Raspberry Pi OS. Install Go 1.26.1 or later for Linux ARM64 from [go.dev/dl](https://go.dev/dl/), and make sure `go version` reports the installed version. Install Git and the C/C++ toolchain, then build from the checkout.
 
 ```bash
-# Install Go (if not already installed)
-# See https://go.dev/dl/ for the latest release
+sudo apt update
+sudo apt install git build-essential
 
-# Clone the repo
 git clone https://github.com/benwiebe/udb-core
 cd udb-core
+GOWORK=off make build
 ```
 
-### Build the LED Matrix Library (Linux / Raspberry Pi only)
+On Linux, `make build` clones and compiles [rpi-rgb-led-matrix](https://github.com/hzeller/rpi-rgb-led-matrix) and passes the CGo flags needed by the `hub75` backend. The checked-in [plugin imports](../plugin_imports.go) include Samples and Temporal, and `GOWORK=off` uses the published versions pinned in `go.mod`.
 
-The `hub75` display backend links against [hzeller/rpi-rgb-led-matrix](https://github.com/hzeller/rpi-rgb-led-matrix), a C++ library that must be compiled locally.
+To cross-compile for 64-bit Raspberry Pi OS from another machine with Zig installed, use `GOWORK=off make build-pi`.
 
-```bash
-./scripts/setup_matrix_library.sh
-```
+### Custom plugin builds
 
-This clones and builds the library and places the static archive where the Go build can find it. Run it once after cloning.
-
-### Build UDB
-
-```bash
-go build -o udb .
-```
-
-On macOS (no hardware), this builds without the hub75 backend — only `http` and `stub` display types are available.
-
-## Installing Plugins
-
-Plugins are compiled `.so` files. Place them in:
-
-```
-./plugins/{plugin-id}/{plugin-id}.so
-```
-
-For example:
-
-```
-./plugins/nhl-plugin/nhl-plugin.so
-./plugins/clock-plugin/clock-plugin.so
-```
-
-Or specify an explicit `path` in the plugin config block. See [CONFIGURATION.md](CONFIGURATION.md) for details.
+Set `PLUGINS` to the list of Go modules to include in a custom build. The build regenerates `plugin_imports.go` and can update `go.mod` and `go.sum`. To build with Temporal only, run `GOWORK=off make build PLUGINS=github.com/benwiebe/udb-plugin-temporal@v1.1.0`.
 
 ## Wiring
 
@@ -89,7 +56,7 @@ Or specify an explicit `path` in the plugin config block. See [CONFIGURATION.md]
 
 The Bonnet routes all required GPIO pins to the Hub75 connector and handles power distribution. Slot it onto the Pi's GPIO header, connect your panel's data cable to the Bonnet's output connector, and power the panel separately via the Bonnet's barrel jack or screw terminals.
 
-Set `"gpio_mapping": "adafruit-hat-pwm"` in your display config for best brightness control.
+Set `"gpio_mapping": "adafruit-hat"` for a stock Bonnet or HAT. Use `"adafruit-hat-pwm"` if you have applied the [anti-flicker hardware modification](https://github.com/hzeller/rpi-rgb-led-matrix#improving-flicker-hardware-patch).
 
 ### Direct GPIO Wiring
 
@@ -97,15 +64,17 @@ If wiring directly to the Pi's GPIO header, follow the hzeller library's [wiring
 
 ## Running UDB
 
+For a new installation, copy the example configuration from the checkout. It rotates between the Samples rainbow and the Temporal clock and date using the Pi's local time. Adjust `display.width`, `display.height`, and `display.gpio_mapping` in `config.json` to match your panel and wiring. The example assumes a 64×32 panel with a stock Adafruit Bonnet or HAT.
+
 ```bash
-./udb
+cp config.json.example config.json
 ```
 
-UDB looks for `config.json` in the current directory. Stop with `Ctrl+C`; the display is cleanly shut down on `SIGINT` or `SIGTERM`.
+Start UDB from the directory containing `config.json`. Run `sudo ./udb` on the Pi so the `hub75` backend can initialize the GPIO hardware. For an `http` preview, run `./udb`. Stop the program with `Ctrl+C`.
 
 ## Running as a Service
 
-To start UDB automatically on boot, create a systemd service:
+To start UDB automatically on boot with HUB75 hardware, create a systemd service. The service starts as root for GPIO initialization. Set both paths to your checkout.
 
 ```ini
 # /etc/systemd/system/udb.service
@@ -115,9 +84,8 @@ After=network.target
 
 [Service]
 Type=simple
-User=pi
-WorkingDirectory=/home/pi/udb
-ExecStart=/home/pi/udb/udb
+WorkingDirectory=/home/pi/udb-core
+ExecStart=/home/pi/udb-core/udb
 Restart=on-failure
 RestartSec=5
 
