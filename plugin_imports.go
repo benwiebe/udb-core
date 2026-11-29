@@ -13,7 +13,5 @@ package main
 // For local development, add blank imports manually and ensure the modules
 // are available in your go.work workspace or go.mod.
 
-import _ "github.com/benwiebe/udb-plugin-flights"
-import _ "github.com/benwiebe/udb-plugin-nhl"
 import _ "github.com/benwiebe/udb-plugin-samples"
 import _ "github.com/benwiebe/udb-plugin-temporal"
