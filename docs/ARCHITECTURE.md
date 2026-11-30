@@ -89,21 +89,23 @@ The `plugin_imports.go` file is managed by udb-builder. Developers can also edit
 
 ### Scheduler
 
-`internal/scheduler/scheduler.go` runs a simple round-robin loop over the initialized boards. The behavior per board type:
+`internal/scheduler/scheduler.go` cycles through the active playlist or the initialized boards in fallback order.
 
 | Board Type | Render Strategy |
 |------------|----------------|
 | **Static** | `Render()` called once; result held on display for `durationSeconds` |
-| **Animated** | `Render()` returns a full `[]AnimationFrame`; frames are cycled in order until duration elapses (or indefinitely if `durationSeconds` is 0) |
+| **Animated** | `Render()` returns a full `[]AnimationFrame`; frames are cycled in order until duration elapses, or played once if `durationSeconds` is 0 |
 | **Dynamic** | `Render(ctx)` is called repeatedly; each call returns one `AnimationFrame` whose `.Duration`, measured from `ctx.Now`, controls when the next frame is rendered; continues until duration elapses |
 
 Dynamic boards receive a `RenderContext` with the frame time (`Now`), the time since the visit began (`Elapsed`), and the configured slot length (`SlotDuration`, zero if unlimited). Boards use it for visit-relative behaviour without tracking scheduler state themselves; the scheduler remains the only component that decides which board is on screen and for how long.
+
+Playlist entries reuse initialized board instances and can override the slot length for a visit. The scheduler resolves weekly windows in the configured timezone and cancels the current rotation when a different playlist wins. It starts that playlist at its first entry after any active render returns.
 
 For dynamic boards, the scheduler also listens on the datasource's `DataChanged()` channel. If the datasource signals a change, the board is re-rendered immediately rather than waiting for the frame timer to expire. Datasources that return `nil` from `DataChanged()` opt out of this — a nil channel blocks forever in a `select`, which is the correct no-op.
 
 The scheduler respects context cancellation — when `SIGINT` or `SIGTERM` is received, the context is cancelled and the loop exits cleanly, allowing `Display.CloseDisplay()` to release hardware resources.
 
-With weekly off-hours configured, the scheduler cancels the active rotation when an off-hours window starts. It waits for the active render call to return before sleeping the display, then starts a fresh rotation when the window ends. HUB75 closes its native matrix during sleep and opens a new matrix on wake. Datasources keep their normal process lifetime.
+With weekly off-hours configured, the scheduler cancels the active rotation when an off-hours window starts. It waits for the active render call to return before sleeping the display, then starts the playlist selected at wake time or the fallback rotation. HUB75 closes its native matrix during sleep and opens a new matrix on wake. Datasources keep their normal process lifetime.
 
 The brightness schedule uses the same weekly windows and timezone. While HUB75 is awake, the render loop applies each brightness change and redraws the current image. The board's visit and frame deadlines continue to run. On wake, the fresh rotation applies the current brightness before its first frame.
 

@@ -6,6 +6,15 @@
     "brightness": 80,
     "gpio_mapping": "adafruit-hat"
   },
+  "scheduling": {
+    "playlists": [
+      {
+        "id": "morning",
+        "windows": [{ "start": "07:00", "end": "09:00" }],
+        "boards": [{ "board": "clock", "durationSeconds": 20 }, { "board": "rainbow" }]
+      }
+    ]
+  },
   "power_management": {
     "off_hours": [],
     "brightness_schedule": []
@@ -19,11 +28,13 @@
   ],
   "boards": [
     {
+      "id": "rainbow",
       "plugin": "udb-plugin-samples",
       "boardId": "rainbow",
       "durationSeconds": 5
     },
     {
+      "id": "clock",
       "plugin": "udb-plugin-temporal",
       "boardId": "clock-date",
       "durationSeconds": 10,

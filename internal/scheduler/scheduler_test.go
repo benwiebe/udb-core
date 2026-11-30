@@ -355,7 +355,7 @@ func TestRun_CyclesThroughAllBoards(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
 	defer cancel()
 
-	Run(ctx, d, boards)
+	Run(ctx, d, boards, nil)
 
 	if d.count() < 2 {
 		t.Fatalf("expected both boards rendered, got %d total renders", d.count())

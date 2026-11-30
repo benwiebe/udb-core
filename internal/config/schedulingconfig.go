@@ -1,7 +1,21 @@
 package config
 
 type SchedulingConfig struct {
-	Timezone string `json:"timezone,omitempty"`
+	Timezone        string           `json:"timezone,omitempty"`
+	DefaultPlaylist string           `json:"default_playlist,omitempty"`
+	Playlists       []PlaylistConfig `json:"playlists,omitempty"`
+}
+
+type PlaylistConfig struct {
+	ID       string                `json:"id"`
+	Boards   []PlaylistBoardConfig `json:"boards"`
+	Windows  []WeeklyWindowConfig  `json:"windows,omitempty"`
+	Priority int                   `json:"priority,omitempty"`
+}
+
+type PlaylistBoardConfig struct {
+	Board           string `json:"board"`
+	DurationSeconds *int   `json:"durationSeconds,omitempty"`
 }
 
 type PowerManagementConfig struct {

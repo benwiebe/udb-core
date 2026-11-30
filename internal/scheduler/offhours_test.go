@@ -143,7 +143,7 @@ func TestRunScheduledInterruptsUnlimitedBoardAndRetriesWake(t *testing.T) {
 		defer cancel()
 		done := make(chan struct{})
 		go func() {
-			RunScheduled(ctx, d, []plugins.BoardEntry{makeEntry(board, 0)}, hours)
+			RunScheduled(ctx, d, []plugins.BoardEntry{makeEntry(board, 0)}, nil, hours)
 			close(done)
 		}()
 
@@ -178,7 +178,7 @@ func TestRunScheduledStartsAsleepAndStopsOnCancellation(t *testing.T) {
 		d := &scheduledTestDisplay{}
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		RunScheduled(ctx, d, []plugins.BoardEntry{makeEntry(&fakeStaticBoard{}, 10)}, hours)
+		RunScheduled(ctx, d, []plugins.BoardEntry{makeEntry(&fakeStaticBoard{}, 10)}, nil, hours)
 		if want := []displayEvent{{"sleep", start}}; !slices.Equal(d.events, want) {
 			t.Fatalf("got %v, want %v", d.events, want)
 		}

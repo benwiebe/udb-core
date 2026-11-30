@@ -90,7 +90,7 @@ func TestBrightnessScheduleRedrawsWithoutChangingFrameTiming(t *testing.T) {
 		board := &fakeDynamicBoard{frameDuration: nextFrame}
 		ctx, cancel := context.WithTimeout(context.Background(), nextFrame+time.Second)
 		defer cancel()
-		RunScheduled(ctx, d, []plugins.BoardEntry{makeEntry(board, 0)}, schedule)
+		RunScheduled(ctx, d, []plugins.BoardEntry{makeEntry(board, 0)}, nil, schedule)
 
 		want := []displayEvent{
 			{"brightness 100", start}, {"render", start},
@@ -123,7 +123,7 @@ func TestBrightnessScheduleAppliesCurrentLevelOnWake(t *testing.T) {
 		d := &brightnessTestDisplay{}
 		ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute+time.Second)
 		defer cancel()
-		RunScheduled(ctx, d, []plugins.BoardEntry{makeEntry(&fakeStaticBoard{}, 600)}, schedule)
+		RunScheduled(ctx, d, []plugins.BoardEntry{makeEntry(&fakeStaticBoard{}, 600)}, nil, schedule)
 
 		want := []displayEvent{
 			{"brightness 50", start}, {"render", start},

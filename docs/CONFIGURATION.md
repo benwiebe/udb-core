@@ -120,6 +120,39 @@ Brightness windows use the same `days`, `start`, `end`, and `scheduling.timezone
 
 When the level changes, UDB redraws the current frame and keeps its place in the rotation. Off-hours take precedence. The first frame after wake uses the brightness scheduled at that time. Brightness changes apply to HUB75, and the HTTP preview shows the original board colors. HUB75 continues scanning while dimmed.
 
+## Time-based playlists
+
+Use `scheduling.playlists` to choose which boards run at different times. A playlist lists board instances by their top-level `id`, in display order. The following example uses the `clock` and `rainbow` IDs in [config.json.example](../config.json.example).
+
+```json
+{
+  "scheduling": {
+    "timezone": "America/Toronto",
+    "playlists": [
+      {
+        "id": "morning",
+        "windows": [{ "start": "07:00", "end": "11:00" }],
+        "boards": [{ "board": "clock", "durationSeconds": 20 }, { "board": "rainbow" }]
+      },
+      {
+        "id": "weekend",
+        "priority": 10,
+        "windows": [{ "days": ["sat", "sun"], "start": "09:00", "end": "10:30" }],
+        "boards": [{ "board": "rainbow" }, { "board": "clock" }]
+      }
+    ]
+  }
+}
+```
+
+- Windows use the same [timezone, days, and overnight rules](#weekly-display-off-hours) as off-hours. A playlist matches when any of its windows matches.
+- The matching playlist with the highest `priority` wins. Priority defaults to `0`. Windows on different playlists with equal priority must be disjoint. In the example, the weekend playlist takes over at 09:00 on Saturday and Sunday, and the morning playlist returns at 10:30.
+- When no window matches, UDB uses the top-level `boards` in their configured order. Set `scheduling.default_playlist` to a playlist ID to choose an explicit fallback. A playlist without windows can serve as that fallback.
+- An entry can override `durationSeconds` for that visit. Omit the field to inherit the board's duration. Explicit `0` uses the [zero-duration behavior](#durationseconds--0-behavior-by-board-type) for that board type. You can reference the same board more than once in a playlist.
+- Playlist IDs must be unique and each playlist needs at least one board. Board references must resolve to initialized boards with unique top-level IDs.
+
+When the active playlist changes, UDB ends the current visit after any in-flight render returns and starts the new playlist at its first entry. The current visit continues while the same playlist wins. Off-hours take precedence, and on wake UDB starts the playlist that applies at that time.
+
 ---
 
 ## `plugins`
@@ -160,10 +193,11 @@ Named datasource instances. Boards reference these by the `id` you give them her
 
 ## `boards`
 
-The ordered list of boards to display. UDB cycles through them in sequence.
+The configured board instances, in fallback rotation order.
 
 | Field | Type | Required | Description |
 |-------|------|----------|-------------|
+| `id` | string | For playlist references | The user-defined identifier for this board instance. |
 | `plugin` | string | Yes | The `id` of the plugin that provides this board. |
 | `boardId` | string | Yes | The board identifier within the plugin (from `GetBoardMap()`). |
 | `durationSeconds` | int | No | How long to show this board before advancing to the next. `0` or omitted behaves differently per board type — see below. |
@@ -176,7 +210,7 @@ The ordered list of boards to display. UDB cycles through them in sequence.
 |------------|--------------------------------------------------|
 | `static` | Renders once then immediately advances to the next board. The image is shown for only one display cycle before the loop moves on. |
 | `animated` | Plays through all frames exactly once, then advances to the next board. |
-| `dynamic` | Renders frames indefinitely until the process stops. Set a positive duration to advance to another board. |
+| `dynamic` | Renders frames until the active playlist changes, off-hours begin, or the process stops. Set a positive duration to advance to another board during the rotation. |
 
 For `static` and `animated` boards, set `durationSeconds` to control how long they hold before advancing.
 
@@ -208,4 +242,4 @@ If a board's `datasource` field is omitted, UDB compares the board's required da
 
 ## Complete Example
 
-Copy [config.json.example](../config.json.example) to `config.json` for a rotation using both default plugins. It displays a rainbow for five seconds, then the Pi's local time and date for ten seconds. The example is set up for a 64×32 HUB75 panel with a stock Adafruit Bonnet or HAT. Set `display.type` to `http` to preview the same rotation in a browser.
+Copy [config.json.example](../config.json.example) to `config.json` for a rotation using both default plugins. From 07:00 to 09:00 local time it shows the clock for twenty seconds, then the rainbow for five seconds. The rest of the day it shows the rainbow for five seconds, then the clock for ten seconds. The example is set up for a 64×32 HUB75 panel with a stock Adafruit Bonnet or HAT. Set `display.type` to `http` to preview the same rotation in a browser.

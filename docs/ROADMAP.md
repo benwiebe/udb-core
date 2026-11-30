@@ -113,18 +113,9 @@ Displays come in many sizes (32×64, 64×64, 64×128, chained panels, etc.). The
 
 ## Advanced Scheduling
 
-The MVP uses round-robin rotation. Post-MVP, the scheduler becomes significantly smarter.
-
 ### Time-Based Scheduling
 
-Boards (or rotation groups) can declare operating hours:
-
-```json
-{
-  "board_id": "clock",
-  "schedule": { "active_hours": "07:00-23:00" }
-}
-```
+UDB supports [weekly playlist windows](CONFIGURATION.md#time-based-playlists), with a fallback rotation and optional per-entry duration overrides.
 
 Scheduled display sleep and off-hours are managed through the centralized Power Management engine (see below).
 

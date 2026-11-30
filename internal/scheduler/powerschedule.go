@@ -25,13 +25,9 @@ type PowerSchedule struct {
 // NewPowerSchedule validates the timezone and the weekly display settings.
 // A nil schedule means no display windows were configured.
 func NewPowerSchedule(scheduling config.SchedulingConfig, power config.PowerManagementConfig, defaultBrightness int) (*PowerSchedule, error) {
-	location := time.Local
-	if scheduling.Timezone != "" {
-		var err error
-		location, err = time.LoadLocation(scheduling.Timezone)
-		if err != nil {
-			return nil, fmt.Errorf("scheduling.timezone: %w", err)
-		}
+	location, err := scheduleLocation(scheduling.Timezone)
+	if err != nil {
+		return nil, err
 	}
 	if len(power.OffHours) == 0 && len(power.BrightnessSchedule) == 0 {
 		return nil, nil
@@ -115,17 +111,27 @@ func parseMinute(value string) (int, error) {
 	return t.Hour()*60 + t.Minute(), nil
 }
 
-func (s *PowerSchedule) minuteOfWeek(now time.Time) int {
-	local := now.In(s.location)
+func scheduleLocation(timezone string) (*time.Location, error) {
+	if timezone == "" {
+		return time.Local, nil
+	}
+	location, err := time.LoadLocation(timezone)
+	if err != nil {
+		return nil, fmt.Errorf("scheduling.timezone: %w", err)
+	}
+	return location, nil
+}
+
+func minuteOfWeek(local time.Time) int {
 	return int(local.Weekday())*minutesPerDay + local.Hour()*60 + local.Minute()
 }
 
 func (s *PowerSchedule) isOff(now time.Time) bool {
-	return s.offHours != nil && s.offHours[s.minuteOfWeek(now)]
+	return s.offHours != nil && s.offHours[minuteOfWeek(now.In(s.location))]
 }
 
 func (s *PowerSchedule) brightnessAt(now time.Time) int {
-	if level := s.brightness[s.minuteOfWeek(now)]; level != 0 {
+	if level := s.brightness[minuteOfWeek(now.In(s.location))]; level != 0 {
 		return int(level)
 	}
 	return s.defaultBrightness

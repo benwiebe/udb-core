@@ -11,13 +11,13 @@ import (
 	"github.com/benwiebe/udb-plugin-library/types"
 )
 
-// Run cycles through boards in sequence until ctx is cancelled.
-func Run(ctx context.Context, d display.Display, boards []plugins.BoardEntry) {
-	runRotation(ctx, d, boards, nil)
+// Run displays the active playlist or the fallback board rotation until ctx is cancelled.
+func Run(ctx context.Context, d display.Display, boards []plugins.BoardEntry, playlists *PlaylistSchedule) {
+	runRotation(ctx, d, boards, playlists, nil)
 }
 
-func runRotation(ctx context.Context, d display.Display, boards []plugins.BoardEntry, schedule *PowerSchedule) {
-	r := boardRotation{display: d}
+func runRotation(ctx context.Context, d display.Display, boards []plugins.BoardEntry, playlists *PlaylistSchedule, schedule *PowerSchedule) {
+	r := boardRotation{display: d, playlists: playlists}
 	if setter, ok := d.(display.BrightnessSetter); ok && schedule != nil && schedule.brightness != nil && ctx.Err() == nil {
 		now := time.Now().In(schedule.location)
 		r.schedule = schedule
@@ -28,21 +28,32 @@ func runRotation(ctx context.Context, d display.Display, boards []plugins.BoardE
 		r.setBrightness(now)
 	}
 
+	if playlists == nil {
+		r.runBoards(ctx, boards)
+		return
+	}
 	for ctx.Err() == nil {
-		for _, entry := range boards {
-			if ctx.Err() != nil {
-				break
-			}
-			r.runBoard(ctx, entry)
+		now := time.Now()
+		if schedule != nil && schedule.isOff(now) {
+			return
 		}
+		active := playlists.at(now)
+		r.activePlaylist = active
+		playlistCtx, cancel := context.WithCancel(ctx)
+		go func() {
+			playlists.waitForChange(playlistCtx, active)
+			cancel()
+		}()
+		r.runBoards(playlistCtx, active.boards)
+		cancel()
 	}
 }
 
 // RunScheduled starts a new rotation on each wake and suspends rendering
 // before closing the display. The caller owns final display shutdown.
-func RunScheduled(ctx context.Context, d display.ScheduledDisplay, boards []plugins.BoardEntry, schedule *PowerSchedule) {
+func RunScheduled(ctx context.Context, d display.ScheduledDisplay, boards []plugins.BoardEntry, playlists *PlaylistSchedule, schedule *PowerSchedule) {
 	if !schedule.HasOffHours() {
-		runRotation(ctx, d, boards, schedule)
+		runRotation(ctx, d, boards, playlists, schedule)
 		return
 	}
 
@@ -77,18 +88,31 @@ func RunScheduled(ctx context.Context, d display.ScheduledDisplay, boards []plug
 			schedule.waitForOffHoursChange(rotation, false)
 			cancel()
 		}()
-		runRotation(rotation, d, boards, schedule)
+		runRotation(rotation, d, boards, playlists, schedule)
 		cancel()
 	}
 }
 
 type boardRotation struct {
 	display          display.Display
+	playlists        *PlaylistSchedule
+	activePlaylist   *playlist
 	schedule         *PowerSchedule
 	brightness       display.BrightnessSetter
 	brightnessTimer  *time.Timer
 	brightnessChecks <-chan time.Time
 	brightnessLevel  int
+}
+
+func (r *boardRotation) runBoards(ctx context.Context, boards []plugins.BoardEntry) {
+	for ctx.Err() == nil {
+		for _, entry := range boards {
+			if ctx.Err() != nil {
+				return
+			}
+			r.runBoard(ctx, entry)
+		}
+	}
 }
 
 // runBoard dispatches to the correct render path based on board type and holds
@@ -169,7 +193,7 @@ func (r *boardRotation) runBoard(ctx context.Context, entry plugins.BoardEntry) 
 }
 
 func (r *boardRotation) render(ctx context.Context, img image.Image, boardID string) {
-	if ctx.Err() != nil {
+	if ctx.Err() != nil || (r.playlists != nil && r.playlists.at(time.Now()) != r.activePlaylist) {
 		return
 	}
 	select {

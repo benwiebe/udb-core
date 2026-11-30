@@ -57,6 +57,11 @@ func main() {
 	plugins.WireDatasources(boards, datasourceMap)
 	initializedBoards := plugins.InitBoards(boards, dims)
 
+	playlists, err := scheduler.NewPlaylistSchedule(appConfig.Scheduling, appConfig.Boards, initializedBoards)
+	if err != nil {
+		slog.Error("invalid playlist schedule", "err", err)
+		return
+	}
 	if len(initializedBoards) == 0 {
 		slog.Warn("no boards to display")
 		return
@@ -70,7 +75,7 @@ func main() {
 		}
 		defer displayInstance.CloseDisplay()
 		slog.Info("scheduled display loop started")
-		scheduler.RunScheduled(ctx, displayInstance, initializedBoards, powerSchedule)
+		scheduler.RunScheduled(ctx, displayInstance, initializedBoards, playlists, powerSchedule)
 		return
 	}
 	displayInstance, err := display.NewDisplay(appConfig.Display)
@@ -80,5 +85,5 @@ func main() {
 	}
 	defer displayInstance.CloseDisplay()
 	slog.Info("display loop started")
-	scheduler.Run(ctx, displayInstance, initializedBoards)
+	scheduler.Run(ctx, displayInstance, initializedBoards, playlists)
 }
