@@ -12,7 +12,7 @@ import (
 )
 
 func init() {
-	register("stub", newStubDisplay)
+	register("stub", driver{open: newStubDisplay})
 }
 
 type StubDisplay struct{}

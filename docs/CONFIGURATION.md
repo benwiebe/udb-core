@@ -9,7 +9,9 @@ UDB reads `config.json` from the working directory.
   "display":     { ... },
   "plugins":     [ ... ],
   "datasources": [ ... ],
-  "boards":      [ ... ]
+  "boards":      [ ... ],
+  "scheduling":  { ... },
+  "power_management": { ... }
 }
 ```
 
@@ -72,6 +74,33 @@ Development example with pixel scale:
   "scale": 8
 }
 ```
+
+---
+
+## Weekly display off-hours
+
+Add `power_management.off_hours` to put the display to sleep on a weekly schedule. UDB reads this schedule at startup. An empty `off_hours` list or an omitted section leaves the display on around the clock.
+
+```json
+{
+  "scheduling": {
+    "timezone": "America/Toronto"
+  },
+  "power_management": {
+    "off_hours": [
+      { "days": ["sun", "mon", "tue", "wed", "thu"], "start": "23:00", "end": "07:00" },
+      { "days": ["fri", "sat"], "start": "23:30", "end": "09:00" }
+    ]
+  }
+}
+```
+
+- `scheduling.timezone` is an optional IANA timezone. By default UDB uses the device's local timezone.
+- Each window starts at `start` and finishes just before `end`. Use 24-hour `HH:MM` times with distinct start and end values.
+- `days` names the days the window starts, using `sun`, `mon`, `tue`, `wed`, `thu`, `fri`, and `sat`. Omit `days` for a daily window. An `end` earlier than `start` falls on the next day.
+- The display sleeps whenever any window matches. Rules follow the local clock through daylight saving transitions, matching both occurrences of a repeated minute and skipping nonexistent minutes.
+
+During off-hours, UDB pauses board rendering while datasources stay active. HUB75 closes the matrix and stops its native refresh thread. UDB raises the real-time priority limit before the driver drops privileges so a new refresh thread can start on wake. The HTTP preview shows a black frame during sleep. On wake, the rotation starts again at the first board.
 
 ---
 

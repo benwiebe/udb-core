@@ -23,6 +23,11 @@ func main() {
 		return
 	}
 	appConfig := configLoader.GetConfig()
+	offHours, err := scheduler.NewOffHours(appConfig.Scheduling, appConfig.PowerManagement)
+	if err != nil {
+		slog.Error("invalid schedule", "err", err)
+		return
+	}
 	slog.Info("config loaded")
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -52,18 +57,28 @@ func main() {
 	plugins.WireDatasources(boards, datasourceMap)
 	initializedBoards := plugins.InitBoards(boards, dims)
 
+	if len(initializedBoards) == 0 {
+		slog.Warn("no boards to display")
+		return
+	}
+
+	if offHours != nil {
+		displayInstance, err := display.NewScheduledDisplay(appConfig.Display)
+		if err != nil {
+			slog.Error("failed to initialize display for scheduled sleep", "err", err)
+			return
+		}
+		defer displayInstance.CloseDisplay()
+		slog.Info("scheduled display loop started")
+		scheduler.RunScheduled(ctx, displayInstance, initializedBoards, offHours)
+		return
+	}
 	displayInstance, err := display.NewDisplay(appConfig.Display)
 	if err != nil {
 		slog.Error("failed to initialize display", "err", err)
 		return
 	}
 	defer displayInstance.CloseDisplay()
-
-	if len(initializedBoards) == 0 {
-		slog.Warn("no boards to display")
-		return
-	}
-
 	slog.Info("display loop started")
 	scheduler.Run(ctx, displayInstance, initializedBoards)
 }

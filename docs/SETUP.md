@@ -72,6 +72,8 @@ cp config.json.example config.json
 
 Start UDB from the directory containing `config.json`. Run `sudo ./udb` on the Pi so the `hub75` backend can initialize the GPIO hardware. For an `http` preview, run `./udb`. Stop the program with `Ctrl+C`.
 
+With [weekly off-hours](CONFIGURATION.md#weekly-display-off-hours) enabled for HUB75, UDB raises its real-time priority limit at startup if needed. The standard `sudo ./udb` launch and the root-started service below both support this. If a service restricts UDB's ability to raise the limit, set `LimitRTPRIO=99` in the unit's `[Service]` section.
+
 ## Running as a Service
 
 To start UDB automatically on boot with HUB75 hardware, create a systemd service. The service starts as root for GPIO initialization. Set both paths to your checkout.

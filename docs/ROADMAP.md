@@ -161,7 +161,7 @@ This requires **state reporting** in the datasource interface: an optional `GetS
 
 ## Power Management & Display Sleep
 
-Global power management allows UDB to turn off or dim the display during scheduled off-hours, after periods of inactivity, or in response to sensor inputs (PIR motion, Home Assistant presence).
+Weekly off-hours are available in [configuration](CONFIGURATION.md#weekly-display-off-hours). HUB75 stops native refresh during these windows, and UDB pauses board rendering. Future power management can extend this with dimming, inactivity rules, and sensor inputs such as PIR motion or Home Assistant presence.
 
 ### Display Sleep Levels
 
@@ -194,10 +194,6 @@ type PowerManager interface {
     "dim_timeout": "2m",
     "dim_brightness": 20,
     "rules": [
-      {
-        "type": "schedule",
-        "off_hours": "23:00-07:00"
-      },
       {
         "type": "presence",
         "datasource_id": "ha-presence",

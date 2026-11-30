@@ -1,9 +1,13 @@
 package display
 
 import (
+	"context"
 	"image"
 	"image/color"
+	"net/http"
+	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/benwiebe/udb-core/internal/config"
 )
@@ -52,6 +56,32 @@ func TestHttpDisplay_NoClients_Render(t *testing.T) {
 	img := image.NewRGBA(image.Rect(0, 0, 4, 4))
 	if err := d.Render(img); err != nil {
 		t.Fatalf("Render with no clients returned error: %v", err)
+	}
+}
+
+type cancelOnFlush struct {
+	*httptest.ResponseRecorder
+	cancel context.CancelFunc
+}
+
+func (w cancelOnFlush) Flush() {
+	w.ResponseRecorder.Flush()
+	w.cancel()
+}
+
+func TestHttpDisplay_ClientConnectingDuringSleepReceivesFrame(t *testing.T) {
+	d := newTestHttpDisplay(1)
+	scheduled := blankingDisplay{Display: d, black: image.NewGray(image.Rect(0, 0, 4, 4))}
+	if err := scheduled.Sleep(); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	w := cancelOnFlush{ResponseRecorder: httptest.NewRecorder(), cancel: cancel}
+	d.streamHandler(w, httptest.NewRequestWithContext(ctx, http.MethodGet, "/", nil))
+	if !w.Flushed {
+		t.Fatal("expected the display to send the sleeping frame to a new client")
 	}
 }
 

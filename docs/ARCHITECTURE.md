@@ -103,6 +103,8 @@ For dynamic boards, the scheduler also listens on the datasource's `DataChanged(
 
 The scheduler respects context cancellation — when `SIGINT` or `SIGTERM` is received, the context is cancelled and the loop exits cleanly, allowing `Display.CloseDisplay()` to release hardware resources.
 
+With weekly off-hours configured, the scheduler cancels the active rotation when an off-hours window starts. It waits for the active render call to return before sleeping the display, then starts a fresh rotation when the window ends. HUB75 closes its native matrix during sleep and opens a new matrix on wake. Datasources keep their normal process lifetime.
+
 ### Display
 
 `internal/display` defines a two-method interface:

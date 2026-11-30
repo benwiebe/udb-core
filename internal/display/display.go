@@ -18,27 +18,78 @@ type Display interface {
 	CloseDisplay()
 }
 
+// ScheduledDisplay can suspend and resume output without restarting UDB.
+type ScheduledDisplay interface {
+	Display
+	Sleep() error
+	Wake() error
+}
+
 // defaultType is the display type used when none is specified in config.
 // It is "stub" by default; hub75display.go overrides it to "hub75" on Linux.
 var defaultType = "stub"
 
-var registry = map[string]func(config.DisplayConfig) (Display, error){}
+type driver struct {
+	open         func(config.DisplayConfig) (Display, error)
+	prepareSleep func() error
+}
 
-func register(name string, f func(config.DisplayConfig) (Display, error)) {
-	registry[name] = f
+var registry = map[string]driver{}
+
+func register(name string, d driver) {
+	registry[name] = d
 }
 
 // NewDisplay instantiates the display implementation named by cfg.Type.
 // If cfg.Type is empty the platform default is used ("hub75" on Linux, "stub" elsewhere).
 // Returns an error if the requested type is unknown or not compiled in.
 func NewDisplay(cfg config.DisplayConfig) (Display, error) {
-	t := cfg.Type
+	d, err := getDriver(cfg.Type)
+	if err != nil {
+		return nil, err
+	}
+	return d.open(cfg)
+}
+
+// NewScheduledDisplay prepares the backend for sleep before opening it.
+func NewScheduledDisplay(cfg config.DisplayConfig) (ScheduledDisplay, error) {
+	d, err := getDriver(cfg.Type)
+	if err != nil {
+		return nil, err
+	}
+	if d.prepareSleep != nil {
+		if err := d.prepareSleep(); err != nil {
+			return nil, err
+		}
+	}
+	instance, err := d.open(cfg)
+	if err != nil {
+		return nil, err
+	}
+	if scheduled, ok := instance.(ScheduledDisplay); ok {
+		return scheduled, nil
+	}
+	return blankingDisplay{
+		Display: instance,
+		black:   image.NewGray(image.Rect(0, 0, cfg.Width, cfg.Height)),
+	}, nil
+}
+
+func getDriver(t string) (driver, error) {
 	if t == "" {
 		t = defaultType
 	}
-	f, ok := registry[t]
+	d, ok := registry[t]
 	if !ok {
-		return nil, fmt.Errorf("unknown display type %q (not compiled in for this platform?)", t)
+		return driver{}, fmt.Errorf("unknown display type %q (not compiled in for this platform?)", t)
 	}
-	return f(cfg)
+	return d, nil
 }
+
+type blankingDisplay struct {
+	Display
+	black image.Image
+}
+
+func (d blankingDisplay) Sleep() error { return d.Render(d.black) }
+func (d blankingDisplay) Wake() error  { return nil }

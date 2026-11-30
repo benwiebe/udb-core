@@ -19,12 +19,13 @@ import (
 )
 
 func init() {
-	register("http", newHttpDisplay)
+	register("http", driver{open: newHttpDisplay})
 }
 
 type HttpDisplay struct {
 	mu      sync.Mutex
 	clients map[chan []byte]struct{}
+	frame   []byte
 	scale   int
 }
 
@@ -61,6 +62,7 @@ func (d *HttpDisplay) Render(img image.Image) error {
 
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	d.frame = frame
 	for ch := range d.clients {
 		// Drain any unconsumed frame so the latest always wins.
 		select {
@@ -79,6 +81,9 @@ func (d *HttpDisplay) streamHandler(w http.ResponseWriter, r *http.Request) {
 	ch := make(chan []byte, 1)
 	d.mu.Lock()
 	d.clients[ch] = struct{}{}
+	if d.frame != nil {
+		ch <- d.frame
+	}
 	d.mu.Unlock()
 	defer func() {
 		d.mu.Lock()

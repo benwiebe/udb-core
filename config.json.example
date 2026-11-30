@@ -6,6 +6,9 @@
     "brightness": 80,
     "gpio_mapping": "adafruit-hat"
   },
+  "power_management": {
+    "off_hours": []
+  },
   "datasources": [
     {
       "id": "local-time",
