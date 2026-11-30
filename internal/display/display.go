@@ -25,6 +25,11 @@ type ScheduledDisplay interface {
 	Wake() error
 }
 
+// BrightnessSetter is implemented by displays with runtime brightness control.
+type BrightnessSetter interface {
+	SetBrightness(brightness int)
+}
+
 // defaultType is the display type used when none is specified in config.
 // It is "stub" by default; hub75display.go overrides it to "hub75" on Linux.
 var defaultType = "stub"
@@ -51,13 +56,13 @@ func NewDisplay(cfg config.DisplayConfig) (Display, error) {
 	return d.open(cfg)
 }
 
-// NewScheduledDisplay prepares the backend for sleep before opening it.
-func NewScheduledDisplay(cfg config.DisplayConfig) (ScheduledDisplay, error) {
+// NewScheduledDisplay opens a scheduled backend and prepares it for sleep if needed.
+func NewScheduledDisplay(cfg config.DisplayConfig, sleep bool) (ScheduledDisplay, error) {
 	d, err := getDriver(cfg.Type)
 	if err != nil {
 		return nil, err
 	}
-	if d.prepareSleep != nil {
+	if sleep && d.prepareSleep != nil {
 		if err := d.prepareSleep(); err != nil {
 			return nil, err
 		}

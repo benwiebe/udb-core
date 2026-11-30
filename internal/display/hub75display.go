@@ -69,6 +69,10 @@ func (d *Hub75Display) Render(img image.Image) error {
 	return canvas.Render()
 }
 
+func (d *Hub75Display) SetBrightness(brightness int) {
+	d.matrix.SetBrightness(brightness)
+}
+
 func (d *Hub75Display) CloseDisplay() {
 	_ = d.Sleep()
 }

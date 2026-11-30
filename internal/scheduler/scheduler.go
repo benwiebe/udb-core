@@ -13,22 +13,42 @@ import (
 
 // Run cycles through boards in sequence until ctx is cancelled.
 func Run(ctx context.Context, d display.Display, boards []plugins.BoardEntry) {
+	runRotation(ctx, d, boards, nil)
+}
+
+func runRotation(ctx context.Context, d display.Display, boards []plugins.BoardEntry, schedule *PowerSchedule) {
+	r := boardRotation{display: d}
+	if setter, ok := d.(display.BrightnessSetter); ok && schedule != nil && schedule.brightness != nil && ctx.Err() == nil {
+		now := time.Now().In(schedule.location)
+		r.schedule = schedule
+		r.brightness = setter
+		r.brightnessTimer = time.NewTimer(untilNextScheduleCheck(now))
+		r.brightnessChecks = r.brightnessTimer.C
+		defer r.brightnessTimer.Stop()
+		r.setBrightness(now)
+	}
+
 	for ctx.Err() == nil {
 		for _, entry := range boards {
 			if ctx.Err() != nil {
 				break
 			}
-			runBoard(ctx, d, entry)
+			r.runBoard(ctx, entry)
 		}
 	}
 }
 
 // RunScheduled starts a new rotation on each wake and suspends rendering
 // before closing the display. The caller owns final display shutdown.
-func RunScheduled(ctx context.Context, d display.ScheduledDisplay, boards []plugins.BoardEntry, hours *OffHours) {
+func RunScheduled(ctx context.Context, d display.ScheduledDisplay, boards []plugins.BoardEntry, schedule *PowerSchedule) {
+	if !schedule.HasOffHours() {
+		runRotation(ctx, d, boards, schedule)
+		return
+	}
+
 	awake := true
 	for ctx.Err() == nil {
-		if hours.isOff(time.Now()) {
+		if schedule.isOff(time.Now()) {
 			if awake {
 				if err := d.Sleep(); err != nil {
 					slog.Error("failed to put display to sleep", "err", err)
@@ -38,7 +58,7 @@ func RunScheduled(ctx context.Context, d display.ScheduledDisplay, boards []plug
 				awake = false
 				slog.Info("display asleep for scheduled off-hours")
 			}
-			hours.waitForChange(ctx, true)
+			schedule.waitForOffHoursChange(ctx, true)
 			continue
 		}
 		if !awake {
@@ -54,18 +74,28 @@ func RunScheduled(ctx context.Context, d display.ScheduledDisplay, boards []plug
 
 		rotation, cancel := context.WithCancel(ctx)
 		go func() {
-			hours.waitForChange(rotation, false)
+			schedule.waitForOffHoursChange(rotation, false)
 			cancel()
 		}()
-		Run(rotation, d, boards)
+		runRotation(rotation, d, boards, schedule)
 		cancel()
 	}
 }
 
+type boardRotation struct {
+	display          display.Display
+	schedule         *PowerSchedule
+	brightness       display.BrightnessSetter
+	brightnessTimer  *time.Timer
+	brightnessChecks <-chan time.Time
+	brightnessLevel  int
+}
+
 // runBoard dispatches to the correct render path based on board type and holds
 // for the configured duration before returning.
-func runBoard(ctx context.Context, d display.Display, entry plugins.BoardEntry) {
+func (r *boardRotation) runBoard(ctx context.Context, entry plugins.BoardEntry) {
 	duration := time.Duration(entry.Config.DurationSeconds) * time.Second
+	boardID := entry.Config.BoardId
 
 	switch entry.Board.GetType() {
 	case types.BoardTypeStatic:
@@ -74,12 +104,10 @@ func runBoard(ctx context.Context, d display.Display, entry plugins.BoardEntry) 
 			slog.Warn("board declared static but doesn't implement StaticBoard", "board", entry.Config.BoardId)
 			return
 		}
-		render(ctx, d, staticBoard.Render(), entry.Config.BoardId)
+		frame := staticBoard.Render()
+		r.render(ctx, frame, boardID)
 		if duration > 0 {
-			select {
-			case <-ctx.Done():
-			case <-time.After(duration):
-			}
+			r.waitForFrame(ctx, duration, nil, frame, boardID)
 		}
 
 	case types.BoardTypeAnimated:
@@ -95,17 +123,14 @@ func runBoard(ctx context.Context, d display.Display, entry plugins.BoardEntry) 
 				if ctx.Err() != nil || (duration > 0 && !time.Now().Before(deadline)) {
 					break
 				}
-				render(ctx, d, frame.Img, entry.Config.BoardId)
+				r.render(ctx, frame.Img, boardID)
 				sleep := frame.Duration
 				if duration > 0 {
 					if remaining := time.Until(deadline); remaining < sleep {
 						sleep = remaining
 					}
 				}
-				select {
-				case <-ctx.Done():
-				case <-time.After(sleep):
-				}
+				r.waitForFrame(ctx, sleep, nil, frame.Img, boardID)
 			}
 			if duration == 0 {
 				break
@@ -130,7 +155,7 @@ func runBoard(ctx context.Context, d display.Display, entry plugins.BoardEntry) 
 				Elapsed:      now.Sub(started),
 				SlotDuration: duration,
 			})
-			render(ctx, d, frame.Img, entry.Config.BoardId)
+			r.render(ctx, frame.Img, boardID)
 			// Frame duration is measured from the render time, so slow renders don't drift.
 			sleep := time.Until(now.Add(frame.Duration))
 			if duration > 0 {
@@ -138,21 +163,61 @@ func runBoard(ctx context.Context, d display.Display, entry plugins.BoardEntry) 
 					sleep = remaining
 				}
 			}
-			select {
-			case <-ctx.Done():
-				return
-			case <-time.After(sleep):
-			case <-changed: // nil channel blocks forever — natural no-op when datasource has no push notifications
+			r.waitForFrame(ctx, sleep, changed, frame.Img, boardID)
+		}
+	}
+}
+
+func (r *boardRotation) render(ctx context.Context, img image.Image, boardID string) {
+	if ctx.Err() != nil {
+		return
+	}
+	select {
+	case <-r.brightnessChecks:
+		r.checkBrightness()
+	default:
+	}
+	if err := r.display.Render(img); err != nil {
+		slog.Error("render error", "board", boardID, "err", err)
+	}
+}
+
+func (r *boardRotation) waitForFrame(ctx context.Context, duration time.Duration, changed <-chan struct{}, frame image.Image, boardID string) {
+	timer := time.NewTimer(duration)
+	defer timer.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-timer.C:
+			return
+		case <-changed:
+			return
+		case <-r.brightnessChecks:
+			if ctx.Err() == nil && r.checkBrightness() {
+				// The board still owns this slot and its original frame deadline.
+				r.render(ctx, frame, boardID)
 			}
 		}
 	}
 }
 
-func render(ctx context.Context, d display.Display, img image.Image, boardID string) {
-	if ctx.Err() != nil {
-		return
+func (r *boardRotation) checkBrightness() bool {
+	now := time.Now().In(r.schedule.location)
+	r.brightnessTimer.Reset(untilNextScheduleCheck(now))
+	return r.setBrightness(now)
+}
+
+func (r *boardRotation) setBrightness(now time.Time) bool {
+	if r.schedule.isOff(now) {
+		return false
 	}
-	if err := d.Render(img); err != nil {
-		slog.Error("render error", "board", boardID, "err", err)
+	level := r.schedule.brightnessAt(now)
+	if level == r.brightnessLevel {
+		return false
 	}
+	r.brightness.SetBrightness(level)
+	r.brightnessLevel = level
+	slog.Info("display brightness set", "brightness", level)
+	return true
 }

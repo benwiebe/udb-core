@@ -105,6 +105,8 @@ The scheduler respects context cancellation — when `SIGINT` or `SIGTERM` is re
 
 With weekly off-hours configured, the scheduler cancels the active rotation when an off-hours window starts. It waits for the active render call to return before sleeping the display, then starts a fresh rotation when the window ends. HUB75 closes its native matrix during sleep and opens a new matrix on wake. Datasources keep their normal process lifetime.
 
+The brightness schedule uses the same weekly windows and timezone. While HUB75 is awake, the render loop applies each brightness change and redraws the current image. The board's visit and frame deadlines continue to run. On wake, the fresh rotation applies the current brightness before its first frame.
+
 ### Display
 
 `internal/display` defines a two-method interface:

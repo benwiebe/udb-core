@@ -1,0 +1,161 @@
+package scheduler
+
+import (
+	"context"
+	"fmt"
+	"slices"
+	"time"
+
+	"github.com/benwiebe/udb-core/internal/config"
+)
+
+const minutesPerDay = 24 * 60
+const minutesPerWeek = 7 * minutesPerDay
+
+var weekdays = []string{"sun", "mon", "tue", "wed", "thu", "fri", "sat"}
+
+// PowerSchedule matches weekly display settings by local wall time.
+type PowerSchedule struct {
+	location          *time.Location
+	offHours          *[minutesPerWeek]bool
+	brightness        *[minutesPerWeek]uint8
+	defaultBrightness int
+}
+
+// NewPowerSchedule validates the timezone and the weekly display settings.
+// A nil schedule means no display windows were configured.
+func NewPowerSchedule(scheduling config.SchedulingConfig, power config.PowerManagementConfig, defaultBrightness int) (*PowerSchedule, error) {
+	location := time.Local
+	if scheduling.Timezone != "" {
+		var err error
+		location, err = time.LoadLocation(scheduling.Timezone)
+		if err != nil {
+			return nil, fmt.Errorf("scheduling.timezone: %w", err)
+		}
+	}
+	if len(power.OffHours) == 0 && len(power.BrightnessSchedule) == 0 {
+		return nil, nil
+	}
+
+	if defaultBrightness <= 0 {
+		defaultBrightness = 100
+	}
+	schedule := &PowerSchedule{location: location, defaultBrightness: defaultBrightness}
+	if len(power.OffHours) > 0 {
+		schedule.offHours = new([minutesPerWeek]bool)
+	}
+	for i, window := range power.OffHours {
+		if err := eachWindowMinute(window, func(minute int) { schedule.offHours[minute] = true }); err != nil {
+			return nil, fmt.Errorf("power_management.off_hours[%d]: %w", i, err)
+		}
+	}
+	if len(power.BrightnessSchedule) > 0 {
+		schedule.brightness = new([minutesPerWeek]uint8)
+	}
+	for i, window := range power.BrightnessSchedule {
+		if window.Brightness < 1 || window.Brightness > 100 {
+			return nil, fmt.Errorf("power_management.brightness_schedule[%d]: brightness must be between 1 and 100", i)
+		}
+		level := uint8(window.Brightness)
+		if err := eachWindowMinute(window.WeeklyWindowConfig, func(minute int) {
+			current := schedule.brightness[minute]
+			if current == 0 || level < current {
+				schedule.brightness[minute] = level
+			}
+		}); err != nil {
+			return nil, fmt.Errorf("power_management.brightness_schedule[%d]: %w", i, err)
+		}
+	}
+	return schedule, nil
+}
+
+// HasOffHours reports whether the display can be closed by the schedule.
+func (s *PowerSchedule) HasOffHours() bool { return s.offHours != nil }
+
+func eachWindowMinute(window config.WeeklyWindowConfig, visit func(int)) error {
+	start, err := parseMinute(window.Start)
+	if err != nil {
+		return fmt.Errorf("start: %w", err)
+	}
+	end, err := parseMinute(window.End)
+	if err != nil {
+		return fmt.Errorf("end: %w", err)
+	}
+	if start == end {
+		return fmt.Errorf("start and end must differ")
+	}
+	if end < start {
+		end += minutesPerDay
+	}
+
+	days := window.Days
+	if days == nil {
+		days = weekdays
+	}
+	if len(days) == 0 {
+		return fmt.Errorf("days must include at least one weekday when specified")
+	}
+	for _, name := range days {
+		day := slices.Index(weekdays, name)
+		if day < 0 {
+			return fmt.Errorf("invalid weekday %q", name)
+		}
+		for minute := start; minute < end; minute++ {
+			visit((day*minutesPerDay + minute) % minutesPerWeek)
+		}
+	}
+	return nil
+}
+
+func parseMinute(value string) (int, error) {
+	t, err := time.Parse("15:04", value)
+	if err != nil || len(value) != len("15:04") {
+		return 0, fmt.Errorf("expected a 24-hour HH:MM time, got %q", value)
+	}
+	return t.Hour()*60 + t.Minute(), nil
+}
+
+func (s *PowerSchedule) minuteOfWeek(now time.Time) int {
+	local := now.In(s.location)
+	return int(local.Weekday())*minutesPerDay + local.Hour()*60 + local.Minute()
+}
+
+func (s *PowerSchedule) isOff(now time.Time) bool {
+	return s.offHours != nil && s.offHours[s.minuteOfWeek(now)]
+}
+
+func (s *PowerSchedule) brightnessAt(now time.Time) int {
+	if level := s.brightness[s.minuteOfWeek(now)]; level != 0 {
+		return int(level)
+	}
+	return s.defaultBrightness
+}
+
+func (s *PowerSchedule) waitForOffHoursChange(ctx context.Context, off bool) {
+	for ctx.Err() == nil {
+		now := time.Now().In(s.location)
+		if s.isOff(now) != off {
+			return
+		}
+		wait(ctx, untilNextScheduleCheck(now))
+	}
+}
+
+// Recheck at each wall-clock minute or timezone transition. A bounded wait
+// also lets the schedule catch up when the system clock is corrected.
+func untilNextScheduleCheck(now time.Time) time.Duration {
+	next := now.Truncate(time.Second).Add(time.Duration(60-now.Second()) * time.Second)
+	if _, zoneEnd := now.ZoneBounds(); !zoneEnd.IsZero() && zoneEnd.Before(next) {
+		next = zoneEnd
+	}
+	return next.Sub(now)
+}
+
+func wait(ctx context.Context, duration time.Duration) {
+	timer := time.NewTimer(duration)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+	case <-timer.C:
+	}
+}

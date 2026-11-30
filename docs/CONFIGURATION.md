@@ -102,6 +102,24 @@ Add `power_management.off_hours` to put the display to sleep on a weekly schedul
 
 During off-hours, UDB pauses board rendering while datasources stay active. HUB75 closes the matrix and stops its native refresh thread. UDB raises the real-time priority limit before the driver drops privileges so a new refresh thread can start on wake. The HTTP preview shows a black frame during sleep. On wake, the rotation starts again at the first board.
 
+## Weekly brightness schedule
+
+Use `power_management.brightness_schedule` to set HUB75 brightness while the display is awake. Put it in the same `power_management` section as any `off_hours` windows.
+
+```json
+{
+  "power_management": {
+    "brightness_schedule": [
+      { "start": "19:00", "end": "23:00", "brightness": 15 }
+    ]
+  }
+}
+```
+
+Brightness windows use the same `days`, `start`, `end`, and `scheduling.timezone` rules as off-hours. Set `brightness` to an integer from 1 to 100. The lowest matching scheduled value applies when windows overlap. Outside those windows, UDB uses `display.brightness`, which defaults to 100.
+
+When the level changes, UDB redraws the current frame and keeps its place in the rotation. Off-hours take precedence. The first frame after wake uses the brightness scheduled at that time. Brightness changes apply to HUB75, and the HTTP preview shows the original board colors. HUB75 continues scanning while dimmed.
+
 ---
 
 ## `plugins`

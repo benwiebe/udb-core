@@ -13,9 +13,9 @@ import (
 	"github.com/benwiebe/udb-core/internal/plugins"
 )
 
-func testOffHours(t *testing.T, timezone string, windows ...config.WeeklyWindowConfig) *OffHours {
+func testOffHours(t *testing.T, timezone string, windows ...config.WeeklyWindowConfig) *PowerSchedule {
 	t.Helper()
-	hours, err := NewOffHours(config.SchedulingConfig{Timezone: timezone}, config.PowerManagementConfig{OffHours: windows})
+	hours, err := NewPowerSchedule(config.SchedulingConfig{Timezone: timezone}, config.PowerManagementConfig{OffHours: windows}, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -78,7 +78,7 @@ func TestOffHoursFollowsLocalClockThroughDST(t *testing.T) {
 }
 
 func TestOffHoursRejectsInvalidConfig(t *testing.T) {
-	if _, err := NewOffHours(config.SchedulingConfig{Timezone: "Nowhere/Invalid"}, config.PowerManagementConfig{}); err == nil {
+	if _, err := NewPowerSchedule(config.SchedulingConfig{Timezone: "Nowhere/Invalid"}, config.PowerManagementConfig{}, 0); err == nil {
 		t.Error("expected unknown timezone to be rejected")
 	}
 	for _, window := range []config.WeeklyWindowConfig{
@@ -88,7 +88,7 @@ func TestOffHoursRejectsInvalidConfig(t *testing.T) {
 		{Days: []string{}, Start: "07:00", End: "09:00"},
 		{Days: []string{"weekday"}, Start: "07:00", End: "09:00"},
 	} {
-		if _, err := NewOffHours(config.SchedulingConfig{}, config.PowerManagementConfig{OffHours: []config.WeeklyWindowConfig{window}}); err == nil {
+		if _, err := NewPowerSchedule(config.SchedulingConfig{}, config.PowerManagementConfig{OffHours: []config.WeeklyWindowConfig{window}}, 0); err == nil {
 			t.Errorf("expected invalid window to be rejected: %+v", window)
 		}
 	}

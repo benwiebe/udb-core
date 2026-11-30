@@ -32,6 +32,30 @@ func TestNewDisplay_Stub(t *testing.T) {
 	d.CloseDisplay()
 }
 
+func TestNewScheduledDisplayPreparesBackendOnlyForSleep(t *testing.T) {
+	const name = "scheduled-display-test"
+	prepared := false
+	register(name, driver{
+		open: func(config.DisplayConfig) (Display, error) { return StubDisplay{}, nil },
+		prepareSleep: func() error {
+			prepared = true
+			return nil
+		},
+	})
+	t.Cleanup(func() { delete(registry, name) })
+
+	for _, sleep := range []bool{false, true} {
+		d, err := NewScheduledDisplay(config.DisplayConfig{Type: name, Width: 4, Height: 4}, sleep)
+		if err != nil {
+			t.Fatal(err)
+		}
+		d.CloseDisplay()
+		if prepared != sleep {
+			t.Fatalf("sleep=%v: backend preparation called=%v, want %v", sleep, prepared, sleep)
+		}
+	}
+}
+
 // ── StubDisplay tests ─────────────────────────────────────────────────────────
 
 func TestStubDisplay_Render(t *testing.T) {

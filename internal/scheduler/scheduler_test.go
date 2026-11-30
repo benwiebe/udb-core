@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/benwiebe/udb-core/internal/config"
+	"github.com/benwiebe/udb-core/internal/display"
 	"github.com/benwiebe/udb-core/internal/plugins"
 	"github.com/benwiebe/udb-plugin-library/types"
 )
@@ -131,6 +132,11 @@ func makeEntryWithDS(board types.Board, durationSeconds int, ds types.Datasource
 		Config:     config.BoardConfig{DurationSeconds: durationSeconds},
 		Datasource: ds,
 	}
+}
+
+func runBoard(ctx context.Context, d display.Display, entry plugins.BoardEntry) {
+	rotation := boardRotation{display: d}
+	rotation.runBoard(ctx, entry)
 }
 
 // ── static board tests ────────────────────────────────────────────────────────

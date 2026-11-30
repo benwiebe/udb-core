@@ -7,7 +7,8 @@
     "gpio_mapping": "adafruit-hat"
   },
   "power_management": {
-    "off_hours": []
+    "off_hours": [],
+    "brightness_schedule": []
   },
   "datasources": [
     {

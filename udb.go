@@ -23,7 +23,7 @@ func main() {
 		return
 	}
 	appConfig := configLoader.GetConfig()
-	offHours, err := scheduler.NewOffHours(appConfig.Scheduling, appConfig.PowerManagement)
+	powerSchedule, err := scheduler.NewPowerSchedule(appConfig.Scheduling, appConfig.PowerManagement, appConfig.Display.Brightness)
 	if err != nil {
 		slog.Error("invalid schedule", "err", err)
 		return
@@ -62,15 +62,15 @@ func main() {
 		return
 	}
 
-	if offHours != nil {
-		displayInstance, err := display.NewScheduledDisplay(appConfig.Display)
+	if powerSchedule != nil {
+		displayInstance, err := display.NewScheduledDisplay(appConfig.Display, powerSchedule.HasOffHours())
 		if err != nil {
-			slog.Error("failed to initialize display for scheduled sleep", "err", err)
+			slog.Error("failed to initialize scheduled display", "err", err)
 			return
 		}
 		defer displayInstance.CloseDisplay()
 		slog.Info("scheduled display loop started")
-		scheduler.RunScheduled(ctx, displayInstance, initializedBoards, offHours)
+		scheduler.RunScheduled(ctx, displayInstance, initializedBoards, powerSchedule)
 		return
 	}
 	displayInstance, err := display.NewDisplay(appConfig.Display)
