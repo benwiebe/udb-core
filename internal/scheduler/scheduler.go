@@ -17,17 +17,32 @@ func Run(ctx context.Context, d display.Display, boards []plugins.BoardEntry, pl
 }
 
 func runRotation(ctx context.Context, d display.Display, boards []plugins.BoardEntry, playlists *PlaylistSchedule, schedule *PowerSchedule) {
-	r := boardRotation{display: d, playlists: playlists}
+	r := newBoardRotation(ctx, d, schedule)
+	defer r.stopBrightnessTimer()
+	r.run(ctx, boards, playlists, schedule)
+}
+
+func newBoardRotation(ctx context.Context, d display.Display, schedule *PowerSchedule) *boardRotation {
+	r := &boardRotation{display: d}
 	if setter, ok := d.(display.BrightnessSetter); ok && schedule != nil && schedule.brightness != nil && ctx.Err() == nil {
 		now := time.Now().In(schedule.location)
 		r.schedule = schedule
 		r.brightness = setter
 		r.brightnessTimer = time.NewTimer(untilNextScheduleCheck(now))
 		r.brightnessChecks = r.brightnessTimer.C
-		defer r.brightnessTimer.Stop()
 		r.setBrightness(now)
 	}
+	return r
+}
 
+func (r *boardRotation) stopBrightnessTimer() {
+	if r.brightnessTimer != nil {
+		r.brightnessTimer.Stop()
+	}
+}
+
+func (r *boardRotation) run(ctx context.Context, boards []plugins.BoardEntry, playlists *PlaylistSchedule, schedule *PowerSchedule) {
+	r.playlists = playlists
 	if playlists == nil {
 		r.runBoards(ctx, boards)
 		return
@@ -52,14 +67,23 @@ func runRotation(ctx context.Context, d display.Display, boards []plugins.BoardE
 // RunScheduled starts a new rotation on each wake and suspends rendering
 // before closing the display. The caller owns final display shutdown.
 func RunScheduled(ctx context.Context, d display.ScheduledDisplay, boards []plugins.BoardEntry, playlists *PlaylistSchedule, schedule *PowerSchedule) {
-	if !schedule.HasOffHours() {
-		runRotation(ctx, d, boards, playlists, schedule)
+	runDisplaySchedule(ctx, d, schedule, nil, func(active context.Context) {
+		runRotation(active, d, boards, playlists, schedule)
+	})
+}
+
+func runDisplaySchedule(ctx context.Context, d display.ScheduledDisplay, schedule *PowerSchedule, onOffHours func(), run func(context.Context)) {
+	if schedule == nil || !schedule.HasOffHours() {
+		run(ctx)
 		return
 	}
 
 	awake := true
 	for ctx.Err() == nil {
 		if schedule.isOff(time.Now()) {
+			if onOffHours != nil {
+				onOffHours()
+			}
 			if awake {
 				if err := d.Sleep(); err != nil {
 					slog.Error("failed to put display to sleep", "err", err)
@@ -83,12 +107,12 @@ func RunScheduled(ctx context.Context, d display.ScheduledDisplay, boards []plug
 			continue
 		}
 
-		rotation, cancel := context.WithCancel(ctx)
+		active, cancel := context.WithCancel(ctx)
 		go func() {
-			schedule.waitForOffHoursChange(rotation, false)
+			schedule.waitForOffHoursChange(active, false)
 			cancel()
 		}()
-		runRotation(rotation, d, boards, playlists, schedule)
+		run(active)
 		cancel()
 	}
 }
@@ -209,18 +233,24 @@ func (r *boardRotation) render(ctx context.Context, img image.Image, boardID str
 func (r *boardRotation) waitForFrame(ctx context.Context, duration time.Duration, changed <-chan struct{}, frame image.Image, boardID string) {
 	timer := time.NewTimer(duration)
 	defer timer.Stop()
+	r.holdFrame(ctx, timer.C, changed, func() {
+		// The board still owns this slot and its original frame deadline.
+		r.render(ctx, frame, boardID)
+	})
+}
+
+func (r *boardRotation) holdFrame(ctx context.Context, deadline <-chan time.Time, changed <-chan struct{}, redraw func()) {
 	for {
 		select {
 		case <-ctx.Done():
 			return
-		case <-timer.C:
+		case <-deadline:
 			return
 		case <-changed:
 			return
 		case <-r.brightnessChecks:
 			if ctx.Err() == nil && r.checkBrightness() {
-				// The board still owns this slot and its original frame deadline.
-				r.render(ctx, frame, boardID)
+				redraw()
 			}
 		}
 	}

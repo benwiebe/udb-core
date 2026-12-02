@@ -143,6 +143,9 @@ startup
 init() functions run (triggered by blank imports in plugin_imports.go)
     │  each plugin calls udb_plugin_library.Register()
     ▼
+load config and open display → show core startup splash during active hours
+    │
+    ▼
 LoadPlugins() iterates Registered(), calls Configure() on each
     │
     ▼
@@ -171,6 +174,8 @@ display.Render(img)
     ▼
 LED panel / browser / log
 ```
+
+The scheduler shows the startup splash at the current brightness until the first board is ready. It keeps the display blank during scheduled off-hours while initialization continues. On HUB75, the native driver's privilege drop now occurs before plugin configuration and datasource and board initialization.
 
 Datasources are responsible for their own background fetch loop, started in `Start()`. `GetData()` must return a cached value immediately — it is called on the render path and must never block on I/O.
 

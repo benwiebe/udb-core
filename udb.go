@@ -41,6 +41,20 @@ func main() {
 		cancel()
 	}()
 
+	displayInstance, err := display.NewScheduledDisplay(appConfig.Display, powerSchedule != nil && powerSchedule.HasOffHours())
+	if err != nil {
+		slog.Error("failed to initialize display", "err", err)
+		return
+	}
+	defer displayInstance.CloseDisplay()
+
+	splash := display.StartupSplash(appConfig.Display.Width, appConfig.Display.Height)
+	scheduler.RunWithSplash(ctx, displayInstance, powerSchedule, splash, func() ([]plugins.BoardEntry, *scheduler.PlaylistSchedule) {
+		return initializeRotation(ctx, appConfig)
+	})
+}
+
+func initializeRotation(ctx context.Context, appConfig *config.RootConfig) ([]plugins.BoardEntry, *scheduler.PlaylistSchedule) {
 	pluginData := plugins.LoadPlugins(appConfig.Plugins)
 	slog.Info("plugins loaded")
 
@@ -60,30 +74,12 @@ func main() {
 	playlists, err := scheduler.NewPlaylistSchedule(appConfig.Scheduling, appConfig.Boards, initializedBoards)
 	if err != nil {
 		slog.Error("invalid playlist schedule", "err", err)
-		return
+		return nil, nil
 	}
 	if len(initializedBoards) == 0 {
 		slog.Warn("no boards to display")
-		return
+		return nil, nil
 	}
-
-	if powerSchedule != nil {
-		displayInstance, err := display.NewScheduledDisplay(appConfig.Display, powerSchedule.HasOffHours())
-		if err != nil {
-			slog.Error("failed to initialize scheduled display", "err", err)
-			return
-		}
-		defer displayInstance.CloseDisplay()
-		slog.Info("scheduled display loop started")
-		scheduler.RunScheduled(ctx, displayInstance, initializedBoards, playlists, powerSchedule)
-		return
-	}
-	displayInstance, err := display.NewDisplay(appConfig.Display)
-	if err != nil {
-		slog.Error("failed to initialize display", "err", err)
-		return
-	}
-	defer displayInstance.CloseDisplay()
 	slog.Info("display loop started")
-	scheduler.Run(ctx, displayInstance, initializedBoards, playlists)
+	return initializedBoards, playlists
 }
