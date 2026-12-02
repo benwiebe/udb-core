@@ -26,3 +26,7 @@ require (
 	golang.org/x/mobile v0.0.0-20260312152759-81488f6aeb60 // indirect
 	golang.org/x/text v0.38.0 // indirect
 )
+
+// The matrix library depends on an x/exp version that still contains shiny.
+// Use a post-split version to avoid conflicting with the shiny module.
+replace golang.org/x/exp v0.0.0-20210220032938-85be41e4509f => golang.org/x/exp v0.0.0-20251017212417-90e834f514db
