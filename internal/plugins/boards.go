@@ -16,24 +16,27 @@ type BoardEntry struct {
 }
 
 // LoadBoards resolves board instances from plugin data and config.
-func LoadBoards(pluginData PluginData, boardConfigs config.BoardsConfig) []BoardEntry {
+func LoadBoards(pluginData PluginData, boardConfigs config.BoardsConfig, report StartupErrorReporter) []BoardEntry {
 	boards := make([]BoardEntry, 0, len(boardConfigs))
 	for _, boardConfig := range boardConfigs {
 		plugin := pluginData.ById[boardConfig.Plugin]
 		if plugin == nil {
 			slog.Error("plugin not found or failed to load", "plugin", boardConfig.Plugin)
+			report.notify()
 			continue
 		}
 
 		typedPlugin, ok := plugin.(udb_plugin_library.UdbBoardPlugin)
 		if !ok {
 			slog.Error("plugin cannot provide boards", "plugin", plugin.GetName())
+			report.notify()
 			continue
 		}
 
 		factory := typedPlugin.GetBoardMap()[boardConfig.BoardId]
 		if factory == nil {
 			slog.Error("plugin does not contain board", "plugin", plugin.GetName(), "board", boardConfig.BoardId)
+			report.notify()
 			continue
 		}
 		b := factory()
@@ -44,12 +47,13 @@ func LoadBoards(pluginData PluginData, boardConfigs config.BoardsConfig) []Board
 }
 
 // WireDatasources assigns datasources to boards, either by explicit reference or by type matching.
-func WireDatasources(boards []BoardEntry, datasourceMap map[string]types.Datasource) {
+func WireDatasources(boards []BoardEntry, datasourceMap map[string]types.Datasource, report StartupErrorReporter) {
 	for i, entry := range boards {
 		if entry.Config.Datasource != "" {
 			ds, found := datasourceMap[entry.Config.Datasource]
 			if !found {
 				slog.Error("datasource not found for board", "datasource", entry.Config.Datasource, "board", entry.Config.BoardId)
+				report.notify()
 				continue
 			}
 			boards[i].Datasource = ds
@@ -74,18 +78,21 @@ func WireDatasources(boards []BoardEntry, datasourceMap map[string]types.Datasou
 			slog.Info("auto-wired datasource", "type", requiredType, "board", entry.Config.BoardId)
 		case 0:
 			slog.Warn("no datasource found for board; board will have no data", "type", requiredType, "board", entry.Config.BoardId)
+			report.notify()
 		default:
 			slog.Warn("multiple datasources match board type; specify datasource explicitly", "type", requiredType, "board", entry.Config.BoardId)
+			report.notify()
 		}
 	}
 }
 
 // InitBoards initializes each board with the given display dimensions and returns only those that succeeded.
-func InitBoards(boards []BoardEntry, dims types.BoardDimensions) []BoardEntry {
+func InitBoards(boards []BoardEntry, dims types.BoardDimensions, report StartupErrorReporter) []BoardEntry {
 	initialized := make([]BoardEntry, 0, len(boards))
 	for _, entry := range boards {
 		if err := entry.Board.Init(entry.Config.Config, entry.Datasource, dims); err != nil {
 			slog.Error("failed to initialize board", "board", entry.Config.BoardId, "err", err)
+			report.notify()
 			continue
 		}
 		initialized = append(initialized, entry)

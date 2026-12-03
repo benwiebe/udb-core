@@ -177,6 +177,8 @@ LED panel / browser / log
 
 The scheduler shows the startup splash at the current brightness until the first board is ready. It keeps the display blank during scheduled off-hours while initialization continues. On HUB75, the native driver's privilege drop now occurs before plugin configuration and datasource and board initialization.
 
+Recoverable startup errors briefly display an amber **ERROR / CHECK LOG** notice while initialization continues. A fatal startup error such as an invalid playlist or no usable boards displays a red **ERROR / STOPPING** notice and exits with a failure status after three seconds. Startup errors detected before the display opens are reported in the logs.
+
 Datasources are responsible for their own background fetch loop, started in `Start()`. `GetData()` must return a cached value immediately — it is called on the render path and must never block on I/O.
 
 ## Design Decisions

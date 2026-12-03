@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"os"
 	"os/signal"
@@ -15,18 +16,22 @@ import (
 )
 
 func main() {
+	os.Exit(run())
+}
+
+func run() int {
 	slog.Info("starting Universal Display Board")
 
 	configLoader := config.NewDefaultConfigLoader()
 	if err := configLoader.Load(); err != nil {
 		slog.Error("failed to load config", "err", err)
-		return
+		return 1
 	}
 	appConfig := configLoader.GetConfig()
 	powerSchedule, err := scheduler.NewPowerSchedule(appConfig.Scheduling, appConfig.PowerManagement, appConfig.Display.Brightness)
 	if err != nil {
 		slog.Error("invalid schedule", "err", err)
-		return
+		return 1
 	}
 	slog.Info("config loaded")
 
@@ -44,22 +49,26 @@ func main() {
 	displayInstance, err := display.NewScheduledDisplay(appConfig.Display, powerSchedule != nil && powerSchedule.HasOffHours())
 	if err != nil {
 		slog.Error("failed to initialize display", "err", err)
-		return
+		return 1
 	}
 	defer displayInstance.CloseDisplay()
 
 	splash := display.StartupSplash(appConfig.Display.Width, appConfig.Display.Height)
-	scheduler.RunWithSplash(ctx, displayInstance, powerSchedule, splash, func() ([]plugins.BoardEntry, *scheduler.PlaylistSchedule) {
-		return initializeRotation(ctx, appConfig)
+	err = scheduler.RunWithSplash(ctx, displayInstance, powerSchedule, splash, func(report plugins.StartupErrorReporter) ([]plugins.BoardEntry, *scheduler.PlaylistSchedule, error) {
+		return initializeRotation(ctx, appConfig, report)
 	})
+	if err != nil {
+		return 1
+	}
+	return 0
 }
 
-func initializeRotation(ctx context.Context, appConfig *config.RootConfig) ([]plugins.BoardEntry, *scheduler.PlaylistSchedule) {
-	pluginData := plugins.LoadPlugins(appConfig.Plugins)
+func initializeRotation(ctx context.Context, appConfig *config.RootConfig, report plugins.StartupErrorReporter) ([]plugins.BoardEntry, *scheduler.PlaylistSchedule, error) {
+	pluginData := plugins.LoadPlugins(appConfig.Plugins, report)
 	slog.Info("plugins loaded")
 
-	datasourceMap := plugins.LoadDatasources(pluginData, appConfig.Datasources)
-	datasourceMap = plugins.StartDatasources(ctx, datasourceMap)
+	datasourceMap := plugins.LoadDatasources(pluginData, appConfig.Datasources, report)
+	datasourceMap = plugins.StartDatasources(ctx, datasourceMap, report)
 	slog.Info("datasources started")
 
 	dims := types.BoardDimensions{
@@ -67,19 +76,12 @@ func initializeRotation(ctx context.Context, appConfig *config.RootConfig) ([]pl
 		Height: appConfig.Display.Height,
 	}
 
-	boards := plugins.LoadBoards(pluginData, appConfig.Boards)
-	plugins.WireDatasources(boards, datasourceMap)
-	initializedBoards := plugins.InitBoards(boards, dims)
-
+	boards := plugins.LoadBoards(pluginData, appConfig.Boards, report)
+	plugins.WireDatasources(boards, datasourceMap, report)
+	initializedBoards := plugins.InitBoards(boards, dims, report)
 	playlists, err := scheduler.NewPlaylistSchedule(appConfig.Scheduling, appConfig.Boards, initializedBoards)
 	if err != nil {
-		slog.Error("invalid playlist schedule", "err", err)
-		return nil, nil
+		return nil, nil, fmt.Errorf("invalid playlist schedule: %w", err)
 	}
-	if len(initializedBoards) == 0 {
-		slog.Warn("no boards to display")
-		return nil, nil
-	}
-	slog.Info("display loop started")
-	return initializedBoards, playlists
+	return initializedBoards, playlists, nil
 }

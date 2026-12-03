@@ -12,11 +12,21 @@ import (
 
 // StartupSplash draws UDB's startup frame at the display's native resolution.
 func StartupSplash(width, height int) image.Image {
+	return startupFrame(width, height, "UDB", "LOADING", color.RGBA{R: 0x53, G: 0xdf, B: 0xff, A: 0xff})
+}
+
+// StartupError draws a brief warning or a shutdown notice on the startup display.
+func StartupError(width, height int, fatal bool) image.Image {
+	if fatal {
+		return startupFrame(width, height, "ERROR", "STOPPING", color.RGBA{R: 0xff, G: 0x59, B: 0x59, A: 0xff})
+	}
+	return startupFrame(width, height, "ERROR", "CHECK LOG", color.RGBA{R: 0xff, G: 0xbe, B: 0x55, A: 0xff})
+}
+
+func startupFrame(width, height int, title, status string, titleColor color.Color) image.Image {
 	frame := image.NewRGBA(image.Rect(0, 0, max(0, width), max(0, height)))
 	draw.Draw(frame, frame.Bounds(), image.NewUniform(color.Black), image.Point{}, draw.Src)
 
-	const title, status = "UDB", "LOADING"
-	cyan := color.RGBA{R: 0x53, G: 0xdf, B: 0xff, A: 0xff}
 	white := color.RGBA{R: 0xdd, G: 0xed, B: 0xf7, A: 0xff}
 	fontBook := fonts.GetUdbFonts()
 	scale := max(1, min(width/64, height/32))
@@ -33,11 +43,11 @@ func StartupSplash(width, height int) image.Image {
 		return frame
 	}
 	if statusBounds.Max.X.Ceil() > width || titleHeight+gap+statusHeight > height {
-		drawSplashLine(frame, title, titleFace, titleBounds, (height-titleHeight)/2, cyan)
+		drawSplashLine(frame, title, titleFace, titleBounds, (height-titleHeight)/2, titleColor)
 		return frame
 	}
 	top := (height - titleHeight - gap - statusHeight) / 2
-	drawSplashLine(frame, title, titleFace, titleBounds, top, cyan)
+	drawSplashLine(frame, title, titleFace, titleBounds, top, titleColor)
 	drawSplashLine(frame, status, statusFace, statusBounds, top+titleHeight+gap, white)
 	return frame
 }

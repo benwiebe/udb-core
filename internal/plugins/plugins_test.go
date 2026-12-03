@@ -88,7 +88,7 @@ func TestLoadDatasources_InitCalledWithConfig(t *testing.T) {
 
 	result := LoadDatasources(pluginData, config.DatasourcesConfig{
 		{Id: "cal", Plugin: "test-plugin", DatasourceId: "calendar", Config: cfg},
-	})
+	}, nil)
 
 	if len(result) != 1 {
 		t.Fatalf("expected 1 datasource, got %d", len(result))
@@ -116,9 +116,13 @@ func TestLoadDatasources_FailedInitDropped(t *testing.T) {
 		},
 	}
 
+	reports := 0
 	result := LoadDatasources(pluginData, config.DatasourcesConfig{
 		{Id: "cal", Plugin: "test-plugin", DatasourceId: "calendar"},
-	})
+	}, func() { reports++ })
+	if reports != 1 {
+		t.Fatalf("expected one startup warning, got %d", reports)
+	}
 
 	if len(result) != 0 {
 		t.Fatalf("expected failed-init datasource to be dropped, got %d entries", len(result))
@@ -130,7 +134,7 @@ func TestWireDatasources_Explicit(t *testing.T) {
 	board := &fakeBoard{id: "b1"}
 	boards := []BoardEntry{{Board: board, Config: config.BoardConfig{Datasource: "ds1"}}}
 
-	WireDatasources(boards, map[string]types.Datasource{"ds1": ds})
+	WireDatasources(boards, map[string]types.Datasource{"ds1": ds}, nil)
 
 	if boards[0].Datasource != ds {
 		t.Fatal("expected explicit datasource to be wired")
@@ -141,7 +145,7 @@ func TestWireDatasources_ExplicitNotFound(t *testing.T) {
 	board := &fakeBoard{id: "b1"}
 	boards := []BoardEntry{{Board: board, Config: config.BoardConfig{Datasource: "missing"}}}
 
-	WireDatasources(boards, map[string]types.Datasource{})
+	WireDatasources(boards, map[string]types.Datasource{}, nil)
 
 	if boards[0].Datasource != nil {
 		t.Fatal("expected nil datasource when explicit ref is missing")
@@ -153,7 +157,7 @@ func TestWireDatasources_AutoMatch_OneMatch(t *testing.T) {
 	board := &fakeBoard{id: "b1", dsType: "type-a"}
 	boards := []BoardEntry{{Board: board, Config: config.BoardConfig{}}}
 
-	WireDatasources(boards, map[string]types.Datasource{"ds1": ds})
+	WireDatasources(boards, map[string]types.Datasource{"ds1": ds}, nil)
 
 	if boards[0].Datasource != ds {
 		t.Fatal("expected auto-matched datasource to be wired")
@@ -164,7 +168,7 @@ func TestWireDatasources_AutoMatch_NoMatch(t *testing.T) {
 	board := &fakeBoard{id: "b1", dsType: "type-a"}
 	boards := []BoardEntry{{Board: board, Config: config.BoardConfig{}}}
 
-	WireDatasources(boards, map[string]types.Datasource{})
+	WireDatasources(boards, map[string]types.Datasource{}, nil)
 
 	if boards[0].Datasource != nil {
 		t.Fatal("expected nil datasource when no auto-match found")
@@ -177,7 +181,7 @@ func TestWireDatasources_AutoMatch_MultipleMatches(t *testing.T) {
 	board := &fakeBoard{id: "b1", dsType: "type-a"}
 	boards := []BoardEntry{{Board: board, Config: config.BoardConfig{}}}
 
-	WireDatasources(boards, map[string]types.Datasource{"ds1": ds1, "ds2": ds2})
+	WireDatasources(boards, map[string]types.Datasource{"ds1": ds1, "ds2": ds2}, nil)
 
 	if boards[0].Datasource != nil {
 		t.Fatal("expected nil datasource when multiple auto-matches are ambiguous")
@@ -188,7 +192,7 @@ func TestWireDatasources_NoDatasourceNeeded(t *testing.T) {
 	board := &fakeBoard{id: "b1", dsType: ""}
 	boards := []BoardEntry{{Board: board, Config: config.BoardConfig{}}}
 
-	WireDatasources(boards, map[string]types.Datasource{})
+	WireDatasources(boards, map[string]types.Datasource{}, nil)
 
 	if boards[0].Datasource != nil {
 		t.Fatal("expected nil datasource for board that declares no datasource type")
@@ -203,7 +207,7 @@ func TestInitBoards_AllSucceed(t *testing.T) {
 	boards := []BoardEntry{{Board: b1}, {Board: b2}}
 	dims := types.BoardDimensions{Width: 64, Height: 32}
 
-	result := InitBoards(boards, dims)
+	result := InitBoards(boards, dims, nil)
 
 	if len(result) != 2 {
 		t.Fatalf("expected 2 boards, got %d", len(result))
@@ -221,7 +225,7 @@ func TestInitBoards_FailedInitDropped(t *testing.T) {
 	bad := &fakeBoard{id: "bad", initErr: errors.New("init failed")}
 	boards := []BoardEntry{{Board: good}, {Board: bad}}
 
-	result := InitBoards(boards, types.BoardDimensions{Width: 64, Height: 32})
+	result := InitBoards(boards, types.BoardDimensions{Width: 64, Height: 32}, nil)
 
 	if len(result) != 1 {
 		t.Fatalf("expected 1 board after bad init dropped, got %d", len(result))
@@ -238,7 +242,7 @@ func TestStartDatasources_AllStart(t *testing.T) {
 	ds2 := &fakeDatasource{id: "ds2"}
 	dsMap := map[string]types.Datasource{"ds1": ds1, "ds2": ds2}
 
-	result := StartDatasources(context.Background(), dsMap)
+	result := StartDatasources(context.Background(), dsMap, nil)
 
 	if len(result) != 2 {
 		t.Fatalf("expected 2 started datasources, got %d", len(result))
@@ -253,7 +257,7 @@ func TestStartDatasources_FailedStartDropped(t *testing.T) {
 	bad := &fakeDatasource{id: "bad", startErr: errors.New("start failed")}
 	dsMap := map[string]types.Datasource{"good": good, "bad": bad}
 
-	result := StartDatasources(context.Background(), dsMap)
+	result := StartDatasources(context.Background(), dsMap, nil)
 
 	if len(result) != 1 {
 		t.Fatalf("expected 1 datasource after failed start dropped, got %d", len(result))

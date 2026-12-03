@@ -8,6 +8,15 @@ import (
 	"github.com/benwiebe/udb-plugin-library/types"
 )
 
+// StartupErrorReporter notifies the startup display about a recoverable error.
+type StartupErrorReporter func()
+
+func (report StartupErrorReporter) notify() {
+	if report != nil {
+		report()
+	}
+}
+
 type PluginList = []udb_plugin_library.UdbPlugin
 type PluginMap = map[string]udb_plugin_library.UdbPlugin
 type PluginData struct {
@@ -20,7 +29,7 @@ type PluginData struct {
 // provides credentials and settings for those that need it. Plugins with no
 // config entry receive a nil PluginConfig, which is safe for plugins that need
 // no configuration.
-func LoadPlugins(pluginsConfig config.PluginsConfig) PluginData {
+func LoadPlugins(pluginsConfig config.PluginsConfig, report StartupErrorReporter) PluginData {
 	configByID := make(map[string]config.PluginConfig, len(pluginsConfig))
 	for _, pc := range pluginsConfig {
 		configByID[pc.ID] = pc
@@ -40,6 +49,7 @@ func LoadPlugins(pluginsConfig config.PluginsConfig) PluginData {
 
 		if err := plg.Configure(cfg); err != nil {
 			slog.Error("failed to configure plugin", "plugin", id, "err", err)
+			report.notify()
 			continue
 		}
 
