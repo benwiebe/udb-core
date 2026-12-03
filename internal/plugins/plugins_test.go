@@ -88,7 +88,7 @@ func TestLoadDatasources_InitCalledWithConfig(t *testing.T) {
 
 	result := LoadDatasources(pluginData, config.DatasourcesConfig{
 		{Id: "cal", Plugin: "test-plugin", DatasourceId: "calendar", Config: cfg},
-	}, nil)
+	}, nil, nil)
 
 	if len(result) != 1 {
 		t.Fatalf("expected 1 datasource, got %d", len(result))
@@ -119,7 +119,7 @@ func TestLoadDatasources_FailedInitDropped(t *testing.T) {
 	reports := 0
 	result := LoadDatasources(pluginData, config.DatasourcesConfig{
 		{Id: "cal", Plugin: "test-plugin", DatasourceId: "calendar"},
-	}, func() { reports++ })
+	}, func() { reports++ }, nil)
 	if reports != 1 {
 		t.Fatalf("expected one startup warning, got %d", reports)
 	}
@@ -207,7 +207,7 @@ func TestInitBoards_AllSucceed(t *testing.T) {
 	boards := []BoardEntry{{Board: b1}, {Board: b2}}
 	dims := types.BoardDimensions{Width: 64, Height: 32}
 
-	result := InitBoards(boards, dims, nil)
+	result := InitBoards(boards, dims, nil, nil)
 
 	if len(result) != 2 {
 		t.Fatalf("expected 2 boards, got %d", len(result))
@@ -225,7 +225,7 @@ func TestInitBoards_FailedInitDropped(t *testing.T) {
 	bad := &fakeBoard{id: "bad", initErr: errors.New("init failed")}
 	boards := []BoardEntry{{Board: good}, {Board: bad}}
 
-	result := InitBoards(boards, types.BoardDimensions{Width: 64, Height: 32}, nil)
+	result := InitBoards(boards, types.BoardDimensions{Width: 64, Height: 32}, nil, nil)
 
 	if len(result) != 1 {
 		t.Fatalf("expected 1 board after bad init dropped, got %d", len(result))
@@ -242,7 +242,7 @@ func TestStartDatasources_AllStart(t *testing.T) {
 	ds2 := &fakeDatasource{id: "ds2"}
 	dsMap := map[string]types.Datasource{"ds1": ds1, "ds2": ds2}
 
-	result := StartDatasources(context.Background(), dsMap, nil)
+	result := StartDatasources(context.Background(), dsMap, nil, nil)
 
 	if len(result) != 2 {
 		t.Fatalf("expected 2 started datasources, got %d", len(result))
@@ -257,12 +257,41 @@ func TestStartDatasources_FailedStartDropped(t *testing.T) {
 	bad := &fakeDatasource{id: "bad", startErr: errors.New("start failed")}
 	dsMap := map[string]types.Datasource{"good": good, "bad": bad}
 
-	result := StartDatasources(context.Background(), dsMap, nil)
+	result := StartDatasources(context.Background(), dsMap, nil, nil)
 
 	if len(result) != 1 {
 		t.Fatalf("expected 1 datasource after failed start dropped, got %d", len(result))
 	}
 	if _, ok := result["good"]; !ok {
 		t.Fatal("expected the successfully-started datasource in result")
+	}
+}
+
+func TestStartupProgressCountsDatasourceOutcomesOnce(t *testing.T) {
+	plugin := &fakeDatasourcePlugin{
+		id: "source",
+		ds: map[string]types.DatasourceFactory{
+			"good":       func() types.Datasource { return &fakeDatasource{} },
+			"init-fail":  func() types.Datasource { return &fakeDatasource{initErr: errors.New("init failed")} },
+			"start-fail": func() types.Datasource { return &fakeDatasource{startErr: errors.New("start failed")} },
+		},
+	}
+	items := config.DatasourcesConfig{
+		{Id: "duplicate", Plugin: "source", DatasourceId: "good"},
+		{Id: "duplicate", Plugin: "source", DatasourceId: "good"},
+		{Id: "init-fail", Plugin: "source", DatasourceId: "init-fail"},
+		{Id: "start-fail", Plugin: "source", DatasourceId: "start-fail"},
+		{Id: "skip", Plugin: "missing", DatasourceId: "good"},
+	}
+	completed := 0
+	done := func() { completed++ }
+
+	loaded := LoadDatasources(PluginData{ById: PluginMap{"source": plugin}}, items, nil, done)
+	if completed != 3 {
+		t.Fatalf("after initialization, counted %d failed, skipped, or replaced entries, want 3", completed)
+	}
+	started := StartDatasources(context.Background(), loaded, nil, done)
+	if completed != len(items) || len(started) != 1 {
+		t.Fatalf("counted %d of %d configured datasources, with %d started (want 1)", completed, len(items), len(started))
 	}
 }

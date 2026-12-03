@@ -3,15 +3,18 @@ package main
 import (
 	"context"
 	"fmt"
+	"image"
 	"log/slog"
 	"os"
 	"os/signal"
+	"sync/atomic"
 	"syscall"
 
 	"github.com/benwiebe/udb-core/internal/config"
 	"github.com/benwiebe/udb-core/internal/display"
 	"github.com/benwiebe/udb-core/internal/plugins"
 	"github.com/benwiebe/udb-core/internal/scheduler"
+	udblibrary "github.com/benwiebe/udb-plugin-library"
 	"github.com/benwiebe/udb-plugin-library/types"
 )
 
@@ -53,9 +56,23 @@ func run() int {
 	}
 	defer displayInstance.CloseDisplay()
 
-	splash := display.StartupSplash(appConfig.Display.Width, appConfig.Display.Height)
-	err = scheduler.RunWithSplash(ctx, displayInstance, powerSchedule, splash, func(report plugins.StartupErrorReporter) ([]plugins.BoardEntry, *scheduler.PlaylistSchedule, error) {
-		return initializeRotation(ctx, appConfig, report)
+	registered := udblibrary.Registered()
+	total := len(registered) + len(appConfig.Datasources) + len(appConfig.Boards)
+	var completed atomic.Int64
+	updates := make(chan struct{}, 1)
+	done := func() {
+		completed.Add(1)
+		// A slow display can skip intermediate counts and draw the latest one.
+		select {
+		case updates <- struct{}{}:
+		default:
+		}
+	}
+	splash := func(warning, hadError bool) image.Image {
+		return display.StartupProgressSplash(appConfig.Display.Width, appConfig.Display.Height, int(completed.Load()), total, warning, hadError)
+	}
+	err = scheduler.RunWithSplash(ctx, displayInstance, powerSchedule, splash, updates, func(report plugins.StartupErrorReporter) ([]plugins.BoardEntry, *scheduler.PlaylistSchedule, error) {
+		return initializeRotation(ctx, appConfig, registered, report, done)
 	})
 	if err != nil {
 		return 1
@@ -63,12 +80,12 @@ func run() int {
 	return 0
 }
 
-func initializeRotation(ctx context.Context, appConfig *config.RootConfig, report plugins.StartupErrorReporter) ([]plugins.BoardEntry, *scheduler.PlaylistSchedule, error) {
-	pluginData := plugins.LoadPlugins(appConfig.Plugins, report)
+func initializeRotation(ctx context.Context, appConfig *config.RootConfig, registered plugins.PluginList, report plugins.StartupErrorReporter, done plugins.StartupItemDone) ([]plugins.BoardEntry, *scheduler.PlaylistSchedule, error) {
+	pluginData := plugins.LoadPlugins(registered, appConfig.Plugins, report, done)
 	slog.Info("plugins loaded")
 
-	datasourceMap := plugins.LoadDatasources(pluginData, appConfig.Datasources, report)
-	datasourceMap = plugins.StartDatasources(ctx, datasourceMap, report)
+	datasourceMap := plugins.LoadDatasources(pluginData, appConfig.Datasources, report, done)
+	datasourceMap = plugins.StartDatasources(ctx, datasourceMap, report, done)
 	slog.Info("datasources started")
 
 	dims := types.BoardDimensions{
@@ -76,9 +93,9 @@ func initializeRotation(ctx context.Context, appConfig *config.RootConfig, repor
 		Height: appConfig.Display.Height,
 	}
 
-	boards := plugins.LoadBoards(pluginData, appConfig.Boards, report)
+	boards := plugins.LoadBoards(pluginData, appConfig.Boards, report, done)
 	plugins.WireDatasources(boards, datasourceMap, report)
-	initializedBoards := plugins.InitBoards(boards, dims, report)
+	initializedBoards := plugins.InitBoards(boards, dims, report, done)
 	playlists, err := scheduler.NewPlaylistSchedule(appConfig.Scheduling, appConfig.Boards, initializedBoards)
 	if err != nil {
 		return nil, nil, fmt.Errorf("invalid playlist schedule: %w", err)

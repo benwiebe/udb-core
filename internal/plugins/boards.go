@@ -16,13 +16,14 @@ type BoardEntry struct {
 }
 
 // LoadBoards resolves board instances from plugin data and config.
-func LoadBoards(pluginData PluginData, boardConfigs config.BoardsConfig, report StartupErrorReporter) []BoardEntry {
+func LoadBoards(pluginData PluginData, boardConfigs config.BoardsConfig, report StartupErrorReporter, done StartupItemDone) []BoardEntry {
 	boards := make([]BoardEntry, 0, len(boardConfigs))
 	for _, boardConfig := range boardConfigs {
 		plugin := pluginData.ById[boardConfig.Plugin]
 		if plugin == nil {
 			slog.Error("plugin not found or failed to load", "plugin", boardConfig.Plugin)
 			report.notify()
+			done.report()
 			continue
 		}
 
@@ -30,6 +31,7 @@ func LoadBoards(pluginData PluginData, boardConfigs config.BoardsConfig, report 
 		if !ok {
 			slog.Error("plugin cannot provide boards", "plugin", plugin.GetName())
 			report.notify()
+			done.report()
 			continue
 		}
 
@@ -37,6 +39,7 @@ func LoadBoards(pluginData PluginData, boardConfigs config.BoardsConfig, report 
 		if factory == nil {
 			slog.Error("plugin does not contain board", "plugin", plugin.GetName(), "board", boardConfig.BoardId)
 			report.notify()
+			done.report()
 			continue
 		}
 		b := factory()
@@ -87,15 +90,17 @@ func WireDatasources(boards []BoardEntry, datasourceMap map[string]types.Datasou
 }
 
 // InitBoards initializes each board with the given display dimensions and returns only those that succeeded.
-func InitBoards(boards []BoardEntry, dims types.BoardDimensions, report StartupErrorReporter) []BoardEntry {
+func InitBoards(boards []BoardEntry, dims types.BoardDimensions, report StartupErrorReporter, done StartupItemDone) []BoardEntry {
 	initialized := make([]BoardEntry, 0, len(boards))
 	for _, entry := range boards {
 		if err := entry.Board.Init(entry.Config.Config, entry.Datasource, dims); err != nil {
 			slog.Error("failed to initialize board", "board", entry.Config.BoardId, "err", err)
 			report.notify()
+			done.report()
 			continue
 		}
 		initialized = append(initialized, entry)
+		done.report()
 	}
 	slog.Info("boards initialized", "count", len(initialized))
 	return initialized

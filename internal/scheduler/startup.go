@@ -6,6 +6,7 @@ import (
 	"image"
 	"log/slog"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/benwiebe/udb-core/internal/display"
@@ -26,7 +27,7 @@ type startupResult struct {
 // RunWithSplash holds the splash during initialization, then runs the board rotation
 // on the same display. Initialization starts after the first splash render, or
 // immediately during off-hours. A fatal startup error ends the display loop.
-func RunWithSplash(ctx context.Context, d display.ScheduledDisplay, schedule *PowerSchedule, splash image.Image, initialize func(plugins.StartupErrorReporter) ([]plugins.BoardEntry, *PlaylistSchedule, error)) error {
+func RunWithSplash(ctx context.Context, d display.ScheduledDisplay, schedule *PowerSchedule, splash func(warning, hadError bool) image.Image, updates <-chan struct{}, initialize func(plugins.StartupErrorReporter) ([]plugins.BoardEntry, *PlaylistSchedule, error)) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
@@ -35,6 +36,10 @@ func RunWithSplash(ctx context.Context, d display.ScheduledDisplay, schedule *Po
 	warnings := make(chan struct{}, 1)
 	ready := make(chan startupResult, 1)
 	done := make(chan struct{})
+	var hadError atomic.Bool
+	splashFrame := func(warning bool) image.Image {
+		return splash(warning, hadError.Load())
+	}
 	go func() {
 		defer close(done)
 		var result *startupResult
@@ -46,14 +51,15 @@ func RunWithSplash(ctx context.Context, d display.ScheduledDisplay, schedule *Po
 				case initialized := <-ready:
 					result = &initialized
 				default:
-					result = r.showStartup(active, splash, allowInitialization, warnings, ready)
+					result = r.showStartup(active, splashFrame, allowInitialization, warnings, updates, ready)
 				}
 			}
 			if result == nil || active.Err() != nil {
 				return
 			}
 			if result.err != nil {
-				frame := display.StartupError(splash.Bounds().Dx(), splash.Bounds().Dy(), true)
+				size := splashFrame(false).Bounds().Size()
+				frame := display.StartupFailure(size.X, size.Y)
 				draw := func() { r.renderStartup(active, frame) }
 				draw()
 				r.holdFrame(active, nil, nil, draw)
@@ -68,6 +74,7 @@ func RunWithSplash(ctx context.Context, d display.ScheduledDisplay, schedule *Po
 	case <-start:
 		if ctx.Err() == nil {
 			result.boards, result.playlists, result.err = initialize(func() {
+				hadError.Store(true)
 				select {
 				case warnings <- struct{}{}:
 				default:
@@ -106,8 +113,12 @@ func (r *boardRotation) renderStartup(ctx context.Context, frame image.Image) {
 	}
 }
 
-func (r *boardRotation) showStartup(ctx context.Context, splash image.Image, allowInitialization func(), warnings <-chan struct{}, ready <-chan startupResult) *startupResult {
-	frame := splash
+func (r *boardRotation) showStartup(ctx context.Context, splash func(warning bool) image.Image, allowInitialization func(), warnings, updates <-chan struct{}, ready <-chan startupResult) *startupResult {
+	frame := splash(false)
+	drawProgress := func(warning bool) {
+		frame = splash(warning)
+		r.renderStartup(ctx, frame)
+	}
 	r.renderStartup(ctx, frame)
 	allowInitialization()
 
@@ -121,8 +132,7 @@ func (r *boardRotation) showStartup(ctx context.Context, splash image.Image, all
 	}()
 	showWarning := func() {
 		if warningEnd == nil {
-			frame = display.StartupError(splash.Bounds().Dx(), splash.Bounds().Dy(), false)
-			r.renderStartup(ctx, frame)
+			drawProgress(true)
 			warningTimer = time.NewTimer(startupWarningDuration)
 			warningEnd = warningTimer.C
 		}
@@ -148,13 +158,22 @@ func (r *boardRotation) showStartup(ctx context.Context, splash image.Image, all
 			}
 		case <-warnings:
 			showWarning()
+		case <-updates:
+			if warningEnd == nil {
+				select {
+				case <-warnings:
+					showWarning()
+					continue
+				default:
+				}
+			}
+			drawProgress(warningEnd != nil)
 		case <-warningEnd:
 			if result != nil {
 				return result
 			}
 			warningEnd = nil
-			frame = splash
-			r.renderStartup(ctx, frame)
+			drawProgress(false)
 		case <-r.brightnessChecks:
 			if ctx.Err() == nil && r.checkBrightness() {
 				r.renderStartup(ctx, frame)
