@@ -46,10 +46,10 @@ func TestRunWithSplashKeepsWarningVisibleBeforeBoardHandoff(t *testing.T) {
 		splash := func(warning, hadError bool) image.Image {
 			return display.StartupProgressSplash(64, 32, 1, 3, warning, hadError)
 		}
-		err := RunWithSplash(ctx, d, nil, splash, nil, func(report plugins.StartupErrorReporter) ([]plugins.BoardEntry, *PlaylistSchedule, error) {
+		err := RunWithSplash(ctx, d, nil, splash, nil, func(report plugins.StartupErrorReporter) ([]plugins.BoardEntry, *PlaylistSchedule, *BoardOverrideSchedule, error) {
 			report()
 			report()
-			return []plugins.BoardEntry{makeEntry(&fakeStaticBoard{}, 600)}, nil, nil
+			return []plugins.BoardEntry{makeEntry(&fakeStaticBoard{}, 600)}, nil, nil, nil
 		})
 		if err != nil {
 			t.Fatal(err)
@@ -67,8 +67,8 @@ func TestRunWithSplashShowsFatalErrorThenReturns(t *testing.T) {
 		d := &startupTestDisplay{}
 		fatalErr := errors.New("invalid playlist")
 		splash := image.NewRGBA(image.Rect(0, 0, 64, 32))
-		err := RunWithSplash(context.Background(), d, nil, func(bool, bool) image.Image { return splash }, nil, func(plugins.StartupErrorReporter) ([]plugins.BoardEntry, *PlaylistSchedule, error) {
-			return nil, nil, fatalErr
+		err := RunWithSplash(context.Background(), d, nil, func(bool, bool) image.Image { return splash }, nil, func(plugins.StartupErrorReporter) ([]plugins.BoardEntry, *PlaylistSchedule, *BoardOverrideSchedule, error) {
+			return nil, nil, nil, fatalErr
 		})
 		if !errors.Is(err, fatalErr) {
 			t.Fatalf("got error %v, want %v", err, fatalErr)
@@ -89,8 +89,8 @@ func TestRunWithSplashKeepsDisplayBlankOnFatalErrorDuringOffHours(t *testing.T) 
 		schedule := testOffHours(t, "UTC", config.WeeklyWindowConfig{Start: "00:00", End: "00:01"})
 		d := &startupTestDisplay{}
 		splash := image.NewRGBA(image.Rect(0, 0, 64, 32))
-		err := RunWithSplash(context.Background(), d, schedule, func(bool, bool) image.Image { return splash }, nil, func(plugins.StartupErrorReporter) ([]plugins.BoardEntry, *PlaylistSchedule, error) {
-			return nil, nil, nil
+		err := RunWithSplash(context.Background(), d, schedule, func(bool, bool) image.Image { return splash }, nil, func(plugins.StartupErrorReporter) ([]plugins.BoardEntry, *PlaylistSchedule, *BoardOverrideSchedule, error) {
+			return nil, nil, nil, nil
 		})
 		if err == nil {
 			t.Fatal("expected failure with no usable boards")
@@ -122,9 +122,9 @@ func TestRunWithSplashContinuesThroughOffHours(t *testing.T) {
 		const loadingTime = 150 * time.Second
 		ctx, cancel := context.WithTimeout(context.Background(), loadingTime+time.Second)
 		defer cancel()
-		err = RunWithSplash(ctx, d, schedule, func(bool, bool) image.Image { return image.NewRGBA(image.Rect(0, 0, 64, 32)) }, nil, func(plugins.StartupErrorReporter) ([]plugins.BoardEntry, *PlaylistSchedule, error) {
+		err = RunWithSplash(ctx, d, schedule, func(bool, bool) image.Image { return image.NewRGBA(image.Rect(0, 0, 64, 32)) }, nil, func(plugins.StartupErrorReporter) ([]plugins.BoardEntry, *PlaylistSchedule, *BoardOverrideSchedule, error) {
 			time.Sleep(loadingTime)
-			return []plugins.BoardEntry{makeEntry(&fakeStaticBoard{}, 600)}, nil, nil
+			return []plugins.BoardEntry{makeEntry(&fakeStaticBoard{}, 600)}, nil, nil, nil
 		})
 		if err != nil {
 			t.Fatal(err)
@@ -149,9 +149,9 @@ func TestRunWithSplashInitializesDuringOffHours(t *testing.T) {
 		d := &startupTestDisplay{}
 		ctx, cancel := context.WithTimeout(context.Background(), time.Minute+time.Second)
 		defer cancel()
-		err := RunWithSplash(ctx, d, schedule, func(bool, bool) image.Image { return image.NewRGBA(image.Rect(0, 0, 64, 32)) }, nil, func(plugins.StartupErrorReporter) ([]plugins.BoardEntry, *PlaylistSchedule, error) {
+		err := RunWithSplash(ctx, d, schedule, func(bool, bool) image.Image { return image.NewRGBA(image.Rect(0, 0, 64, 32)) }, nil, func(plugins.StartupErrorReporter) ([]plugins.BoardEntry, *PlaylistSchedule, *BoardOverrideSchedule, error) {
 			time.Sleep(30 * time.Second)
-			return []plugins.BoardEntry{makeEntry(&fakeStaticBoard{}, 600)}, nil, nil
+			return []plugins.BoardEntry{makeEntry(&fakeStaticBoard{}, 600)}, nil, nil, nil
 		})
 		if err != nil {
 			t.Fatal(err)
@@ -219,7 +219,7 @@ func TestRunWithSplashKeepsProgressColorAfterWarning(t *testing.T) {
 
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		err := RunWithSplash(ctx, d, nil, splash, updates, func(report plugins.StartupErrorReporter) ([]plugins.BoardEntry, *PlaylistSchedule, error) {
+		err := RunWithSplash(ctx, d, nil, splash, updates, func(report plugins.StartupErrorReporter) ([]plugins.BoardEntry, *PlaylistSchedule, *BoardOverrideSchedule, error) {
 			time.Sleep(time.Second)
 			report()
 			time.Sleep(250 * time.Millisecond)
@@ -229,7 +229,7 @@ func TestRunWithSplashKeepsProgressColorAfterWarning(t *testing.T) {
 			time.Sleep(startupWarningDuration - 250*time.Millisecond)
 			advance()
 			time.Sleep(250 * time.Millisecond)
-			return []plugins.BoardEntry{makeEntry(&fakeStaticBoard{}, 600)}, nil, nil
+			return []plugins.BoardEntry{makeEntry(&fakeStaticBoard{}, 600)}, nil, nil, nil
 		})
 		if err != nil {
 			t.Fatal(err)

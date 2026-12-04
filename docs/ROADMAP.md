@@ -119,34 +119,11 @@ UDB supports [weekly playlist windows](CONFIGURATION.md#time-based-playlists), w
 
 Scheduled display sleep and off-hours are managed through the centralized Power Management engine (see below).
 
-### Conditional Rotation Groups
+### Data-driven board overrides
 
-The config defines multiple **rotations** (ordered lists of boards), each with an activation condition. A condition is evaluated by the datasource — it returns a named state string. The scheduler picks the highest-priority rotation whose condition is currently true, falling back to the default rotation.
-
-```json
-{
-  "rotations": [
-    {
-      "id": "default",
-      "boards": ["clock", "weather", "flights"],
-      "condition": null
-    },
-    {
-      "id": "nhl-intermission",
-      "boards": ["clock", "weather", "nhl-stats"],
-      "condition": { "datasource_id": "nhl-live", "state": "intermission" }
-    },
-    {
-      "id": "nhl-live-period",
-      "boards": ["nhl-scoreboard"],
-      "condition": { "datasource_id": "nhl-live", "state": "in_period" },
-      "priority": 10
-    }
-  ]
-}
-```
-
-This requires **state reporting** in the datasource interface: an optional `GetState() string` method the scheduler can call to evaluate conditions. This is lightweight — a status string, not the full data payload — and distinct from `GetData()`.
+UDB supports [board overrides](CONFIGURATION.md#data-driven-board-overrides)
+based on named datasource facts. The highest matching priority determines
+which configured boards rotate while the facts stay current.
 
 ---
 

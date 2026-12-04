@@ -21,13 +21,14 @@ const (
 type startupResult struct {
 	boards    []plugins.BoardEntry
 	playlists *PlaylistSchedule
+	overrides *BoardOverrideSchedule
 	err       error
 }
 
 // RunWithSplash holds the splash during initialization, then runs the board rotation
 // on the same display. Initialization starts after the first splash render, or
 // immediately during off-hours. A fatal startup error ends the display loop.
-func RunWithSplash(ctx context.Context, d display.ScheduledDisplay, schedule *PowerSchedule, splash func(warning, hadError bool) image.Image, updates <-chan struct{}, initialize func(plugins.StartupErrorReporter) ([]plugins.BoardEntry, *PlaylistSchedule, error)) error {
+func RunWithSplash(ctx context.Context, d display.ScheduledDisplay, schedule *PowerSchedule, splash func(warning, hadError bool) image.Image, updates <-chan struct{}, initialize func(plugins.StartupErrorReporter) ([]plugins.BoardEntry, *PlaylistSchedule, *BoardOverrideSchedule, error)) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
@@ -65,7 +66,11 @@ func RunWithSplash(ctx context.Context, d display.ScheduledDisplay, schedule *Po
 				r.holdFrame(active, nil, nil, draw)
 				return
 			}
-			r.run(active, result.boards, result.playlists, schedule)
+			if result.overrides != nil {
+				r.runWithOverrides(active, result.boards, result.playlists, schedule, result.overrides)
+			} else {
+				r.run(active, result.boards, result.playlists, schedule)
+			}
 		})
 	}()
 
@@ -73,7 +78,7 @@ func RunWithSplash(ctx context.Context, d display.ScheduledDisplay, schedule *Po
 	select {
 	case <-start:
 		if ctx.Err() == nil {
-			result.boards, result.playlists, result.err = initialize(func() {
+			result.boards, result.playlists, result.overrides, result.err = initialize(func() {
 				hadError.Store(true)
 				select {
 				case warnings <- struct{}{}:

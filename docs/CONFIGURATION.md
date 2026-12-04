@@ -153,6 +153,92 @@ Use `scheduling.playlists` to choose which boards run at different times. A play
 
 When the active playlist changes, UDB ends the current visit after any in-flight render returns and starts the new playlist at its first entry. The current visit continues while the same playlist wins. Off-hours take precedence, and on wake UDB starts the playlist that applies at that time.
 
+
+## Data-driven board overrides
+
+Use `scheduling.board_overrides` to give specific boards precedence while a
+datasource fact is true. A rule names a board's configured `id`, a datasource's
+configured `id`, and a field exposed by that datasource. The datasource can
+also be the board's regular data source. See the plugin's documentation for
+supported fields and values.
+
+This scheduling section assumes `clock`, `sens-scoreboard`, and
+`charge-scoreboard` are configured boards. Wire the two scoreboards to
+`sens-game` (NHL) and `charge-game` (PWHL), respectively.
+
+```json
+{
+  "scheduling": {
+    "default_playlist": "normal",
+    "playlists": [
+      { "id": "normal", "boards": [{ "board": "clock" }] }
+    ],
+    "board_overrides": [
+      {
+        "board": "sens-scoreboard",
+        "priority": 10,
+        "durationSeconds": 12,
+        "when": { "datasource": "sens-game", "field": "phase", "equals": "live" }
+      },
+      {
+        "board": "charge-scoreboard",
+        "priority": 10,
+        "durationSeconds": 12,
+        "when": { "datasource": "charge-game", "field": "phase", "equals": "live" }
+      }
+    ]
+  }
+}
+```
+
+When both games are live, the scoreboards alternate and skip the normal
+playlist. If one enters intermission, the other can stay on. The clock returns
+when neither rule matches. To show the scoreboards only during live play, omit
+them from every normal playlist and set an explicit `default_playlist`. The
+implicit fallback includes all initialized boards.
+
+The highest matching priority wins and the default priority is `0`. Tied
+boards alternate in config order. A board with several matching rules appears
+once at its highest priority. Its rules at the same priority must agree on
+duration. Omit `durationSeconds` to inherit the board's default. An override
+always needs a positive duration.
+
+A new tied board joins after the current visit. A higher-priority board or loss
+of eligibility can end the visit as soon as the current render returns. When no
+rule matches, UDB returns to the next entry of the interrupted playlist if it
+still applies. A different active playlist starts at its first entry.
+Off-hours take precedence, and UDB checks current facts again on wake.
+
+### Combine conditions
+
+A comparison uses `datasource`, `field`, and `equals`. Use a string for an
+enum field or a JSON boolean for a boolean field. An `all` group requires every
+child to match. An `any` group requires at least one. Groups must be nonempty
+and may contain other groups or comparisons from different feeds. Missing or
+expired facts fail their comparisons, including equality to `false`.
+
+Add this third rule to give the Senators scoreboard priority during live
+overtime or a home power play:
+
+```json
+{
+  "board": "sens-scoreboard",
+  "priority": 20,
+  "durationSeconds": 12,
+  "when": {
+    "all": [
+      { "datasource": "sens-game", "field": "phase", "equals": "live" },
+      {
+        "any": [
+          { "datasource": "sens-game", "field": "period_type", "equals": "overtime" },
+          { "datasource": "sens-game", "field": "power_play", "equals": "home" }
+        ]
+      }
+    ]
+  }
+}
+```
+
 ---
 
 ## `plugins`

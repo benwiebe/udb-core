@@ -1,9 +1,27 @@
 package config
 
+import "encoding/json"
+
 type SchedulingConfig struct {
-	Timezone        string           `json:"timezone,omitempty"`
-	DefaultPlaylist string           `json:"default_playlist,omitempty"`
-	Playlists       []PlaylistConfig `json:"playlists,omitempty"`
+	Timezone        string                `json:"timezone,omitempty"`
+	DefaultPlaylist string                `json:"default_playlist,omitempty"`
+	Playlists       []PlaylistConfig      `json:"playlists,omitempty"`
+	BoardOverrides  []BoardOverrideConfig `json:"board_overrides,omitempty"`
+}
+
+type BoardOverrideConfig struct {
+	Board           string          `json:"board"`
+	Priority        int             `json:"priority,omitempty"`
+	DurationSeconds *int            `json:"durationSeconds,omitempty"`
+	When            ConditionConfig `json:"when"`
+}
+
+type ConditionConfig struct {
+	Datasource string             `json:"datasource,omitempty"`
+	Field      string             `json:"field,omitempty"`
+	Equals     json.RawMessage    `json:"equals,omitempty"`
+	All        *[]ConditionConfig `json:"all,omitempty"`
+	Any        *[]ConditionConfig `json:"any,omitempty"`
 }
 
 type PlaylistConfig struct {

@@ -71,7 +71,7 @@ func run() int {
 	splash := func(warning, hadError bool) image.Image {
 		return display.StartupProgressSplash(appConfig.Display.Width, appConfig.Display.Height, int(completed.Load()), total, warning, hadError)
 	}
-	err = scheduler.RunWithSplash(ctx, displayInstance, powerSchedule, splash, updates, func(report plugins.StartupErrorReporter) ([]plugins.BoardEntry, *scheduler.PlaylistSchedule, error) {
+	err = scheduler.RunWithSplash(ctx, displayInstance, powerSchedule, splash, updates, func(report plugins.StartupErrorReporter) ([]plugins.BoardEntry, *scheduler.PlaylistSchedule, *scheduler.BoardOverrideSchedule, error) {
 		return initializeRotation(ctx, appConfig, registered, report, done)
 	})
 	if err != nil {
@@ -80,12 +80,12 @@ func run() int {
 	return 0
 }
 
-func initializeRotation(ctx context.Context, appConfig *config.RootConfig, registered plugins.PluginList, report plugins.StartupErrorReporter, done plugins.StartupItemDone) ([]plugins.BoardEntry, *scheduler.PlaylistSchedule, error) {
+func initializeRotation(ctx context.Context, appConfig *config.RootConfig, registered plugins.PluginList, report plugins.StartupErrorReporter, done plugins.StartupItemDone) ([]plugins.BoardEntry, *scheduler.PlaylistSchedule, *scheduler.BoardOverrideSchedule, error) {
 	pluginData := plugins.LoadPlugins(registered, appConfig.Plugins, report, done)
 	slog.Info("plugins loaded")
 
-	datasourceMap := plugins.LoadDatasources(pluginData, appConfig.Datasources, report, done)
-	datasourceMap = plugins.StartDatasources(ctx, datasourceMap, report, done)
+	loadedDatasources := plugins.LoadDatasources(pluginData, appConfig.Datasources, report, done)
+	datasourceMap := plugins.StartDatasources(ctx, loadedDatasources, report, done)
 	slog.Info("datasources started")
 
 	dims := types.BoardDimensions{
@@ -98,7 +98,12 @@ func initializeRotation(ctx context.Context, appConfig *config.RootConfig, regis
 	initializedBoards := plugins.InitBoards(boards, dims, report, done)
 	playlists, err := scheduler.NewPlaylistSchedule(appConfig.Scheduling, appConfig.Boards, initializedBoards)
 	if err != nil {
-		return nil, nil, fmt.Errorf("invalid playlist schedule: %w", err)
+		return nil, nil, nil, fmt.Errorf("invalid playlist schedule: %w", err)
 	}
-	return initializedBoards, playlists, nil
+	overrides, err := scheduler.NewBoardOverrideSchedule(appConfig.Scheduling.BoardOverrides, appConfig.Boards,
+		initializedBoards, appConfig.Datasources, loadedDatasources, datasourceMap)
+	if err != nil {
+		return nil, nil, nil, fmt.Errorf("invalid board override schedule: %w", err)
+	}
+	return initializedBoards, playlists, overrides, nil
 }

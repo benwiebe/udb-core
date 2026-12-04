@@ -193,4 +193,4 @@ Datasources are responsible for their own background fetch loop, started in `Sta
 
 **Alert expiry** — when the scheduler adds alert board support, alert events must carry a timestamp. A datasource reconnecting after a drop should not re-fire stale events; the core discards any alert older than a configurable threshold before displaying it.
 
-**Conditional rotation state** — the datasource state used for scheduler conditions (`GetState() string`) is intentionally a lightweight string enum, not the full data object from `GetData()`. The scheduler should not need to understand plugin-specific data types to evaluate routing conditions.
+**Data-driven overrides.** Datasources can opt in to a catalog of named scheduling facts and a cached snapshot with per-field expiry. UDB validates conditions against that catalog and checks the referenced snapshots about once a second while awake. The scheduler applies priority and retains control of board visits. Dynamic rendering can still respond to `DataChanged()` independently.

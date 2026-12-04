@@ -279,6 +279,20 @@ type Datasource interface {
 - **`Start(ctx)`** — called once at startup before any board is initialized. Launch your background fetch goroutine here. Use `ctx` for cancellation — when the app shuts down (SIGINT/SIGTERM), the context is cancelled and your goroutine should exit. Return a non-nil error to signal that the datasource cannot start; it will be removed from the map and not wired to any board.
 - **`DataChanged()`** — return a channel that your datasource sends to whenever new data arrives and an immediate re-render is warranted. The scheduler selects on this channel alongside the frame timer, so a signal causes the board to re-render without waiting for the next tick. Return `nil` if you don't need push notifications — a nil channel blocks forever in a `select`, which is the correct no-op.
 
+### Optional scheduling facts
+
+Implement `types.SchedulingDatasource` to expose facts for
+[data-driven board overrides](CONFIGURATION.md#data-driven-board-overrides).
+Declare stable field names, descriptions, and allowed enum values in
+`SchedulingFields()`. An empty enum list declares a boolean. Document the
+supported fields for each datasource type.
+
+`SchedulingFacts()` returns one consistent, concurrency-safe snapshot of
+cached observations. Each value is a bool or a string with a
+`ValidUntil` deadline derived from the evidence that supports it. Omit unknown
+values. Keep this method prompt and safe to call alongside board rendering.
+`DataChanged()` continues to signal redraws.
+
 ### Datasource with Background Refresh
 
 ```go

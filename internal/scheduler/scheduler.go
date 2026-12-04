@@ -126,6 +126,8 @@ type boardRotation struct {
 	brightnessTimer  *time.Timer
 	brightnessChecks <-chan time.Time
 	brightnessLevel  int
+	selectionChecks  <-chan time.Time
+	checkVisit       func() bool
 }
 
 func (r *boardRotation) runBoards(ctx context.Context, boards []plugins.BoardEntry) {
@@ -217,7 +219,8 @@ func (r *boardRotation) runBoard(ctx context.Context, entry plugins.BoardEntry) 
 }
 
 func (r *boardRotation) render(ctx context.Context, img image.Image, boardID string) {
-	if ctx.Err() != nil || (r.playlists != nil && r.playlists.at(time.Now()) != r.activePlaylist) {
+	if ctx.Err() != nil || (r.playlists != nil && r.playlists.at(time.Now()) != r.activePlaylist) ||
+		(r.checkVisit != nil && !r.checkVisit()) {
 		return
 	}
 	select {
@@ -248,6 +251,10 @@ func (r *boardRotation) holdFrame(ctx context.Context, deadline <-chan time.Time
 			return
 		case <-changed:
 			return
+		case <-r.selectionChecks:
+			if r.checkVisit != nil && !r.checkVisit() {
+				return
+			}
 		case <-r.brightnessChecks:
 			if ctx.Err() == nil && r.checkBrightness() {
 				redraw()
