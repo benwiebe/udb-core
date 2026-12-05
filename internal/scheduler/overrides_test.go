@@ -111,17 +111,21 @@ func TestOverrideConditionsReadOnceAndRequirePresentFreshFacts(t *testing.T) {
 		t.Fatal(err)
 	}
 	selection := newOverrideSelection(schedule)
+	facts := make([]datasourceFacts, len(schedule.sources))
 	feed.facts = map[string]types.SchedulingFact{"phase": {Value: "live", ValidUntil: now.Add(time.Minute)}}
-	selection.refresh(now)
+	readSchedulingFacts(schedule.sources, facts)
+	selection.refresh(now, facts)
 	if selection.active || feed.reads.Load() != 1 || unavailable.reads.Load() != 0 {
 		t.Fatalf("missing boolean matched or datasource was read incorrectly")
 	}
 	feed.facts["away"] = types.SchedulingFact{Value: false, ValidUntil: now.Add(time.Second)}
-	selection.refresh(now)
+	readSchedulingFacts(schedule.sources, facts)
+	selection.refresh(now, facts)
 	if !selection.active {
 		t.Fatal("explicit false did not match")
 	}
-	selection.refresh(now.Add(time.Second))
+	readSchedulingFacts(schedule.sources, facts)
+	selection.refresh(now.Add(time.Second), facts)
 	if selection.active {
 		t.Fatal("fact matched at its expiry deadline")
 	}
@@ -172,7 +176,7 @@ func TestGameOverridesAlternateAndReturnToCurrentPlaylist(t *testing.T) {
 		}
 		ctx, cancel := context.WithCancel(context.Background())
 		defer cancel()
-		go newBoardRotation(ctx, &fakeDisplay{}, nil).runWithOverrides(ctx, boards, playlists, nil, overrides)
+		go newBoardRotation(ctx, &fakeDisplay{}, nil).runWithConditions(ctx, boards, playlists, nil, overrides)
 		synctest.Wait()
 		time.Sleep(100 * time.Millisecond)
 		sensFeed.setFact("phase", types.SchedulingFact{Value: "live", ValidUntil: start.Add(3 * time.Minute)})
@@ -240,7 +244,7 @@ func TestBoardOverrideYieldsToOffHoursAndRechecksOnWake(t *testing.T) {
 		go func() {
 			defer close(done)
 			runDisplaySchedule(ctx, d, hours, nil, func(active context.Context) {
-				newBoardRotation(active, d, hours).runWithOverrides(active, boards, nil, hours, overrides)
+				newBoardRotation(active, d, hours).runWithConditions(active, boards, nil, hours, overrides)
 			})
 		}()
 		time.Sleep(90 * time.Second)
@@ -295,6 +299,7 @@ func TestNumericBoardOverridesUseInclusiveThresholds(t *testing.T) {
 		t.Fatal(err)
 	}
 	selection := newOverrideSelection(overrides)
+	facts := make([]datasourceFacts, len(overrides.sources))
 	for _, tc := range []struct {
 		name       string
 		value      any
@@ -318,7 +323,8 @@ func TestNumericBoardOverridesUseInclusiveThresholds(t *testing.T) {
 			if tc.value != nil {
 				feed.setFact("distance", types.SchedulingFact{Value: tc.value, ValidUntil: tc.validUntil})
 			}
-			selection.refresh(now)
+			readSchedulingFacts(overrides.sources, facts)
+			selection.refresh(now, facts)
 			got := ""
 			if selection.active {
 				_, entry := selection.next(-1)

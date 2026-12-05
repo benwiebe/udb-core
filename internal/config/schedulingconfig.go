@@ -31,11 +31,13 @@ type PlaylistConfig struct {
 	Boards   []PlaylistBoardConfig `json:"boards"`
 	Windows  []WeeklyWindowConfig  `json:"windows,omitempty"`
 	Priority int                   `json:"priority,omitempty"`
+	When     *ConditionConfig      `json:"when,omitempty"`
 }
 
 type PlaylistBoardConfig struct {
-	Board           string `json:"board"`
-	DurationSeconds *int   `json:"durationSeconds,omitempty"`
+	Board           string           `json:"board"`
+	DurationSeconds *int             `json:"durationSeconds,omitempty"`
+	When            *ConditionConfig `json:"when,omitempty"`
 }
 
 type PowerManagementConfig struct {

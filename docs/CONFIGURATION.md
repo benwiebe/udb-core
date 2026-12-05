@@ -146,13 +146,72 @@ Use `scheduling.playlists` to choose which boards run at different times. A play
 ```
 
 - Windows use the same [timezone, days, and overnight rules](#weekly-display-off-hours) as off-hours. A playlist matches when any of its windows matches.
-- The matching playlist with the highest `priority` wins. Priority defaults to `0`. Windows on different playlists with equal priority must be disjoint. In the example, the weekend playlist takes over at 09:00 on Saturday and Sunday, and the morning playlist returns at 10:30.
-- When no window matches, UDB uses the top-level `boards` in their configured order. Set `scheduling.default_playlist` to a playlist ID to choose an explicit fallback. A playlist without windows can serve as that fallback.
+- The matching playlist with the highest `priority` wins. Priority defaults to `0`. Equal-priority playlists activated by weekly windows alone must have disjoint windows. In the example, the weekend playlist takes over at 09:00 on Saturday and Sunday, and the morning playlist returns at 10:30.
+- When no eligible playlist matches, UDB uses the top-level `boards` in their configured order. Set `scheduling.default_playlist` to a playlist ID to choose an explicit fallback. A playlist without activation criteria can serve as that fallback.
 - An entry can override `durationSeconds` for that visit. Omit the field to inherit the board's duration. Explicit `0` uses the [zero-duration behavior](#durationseconds--0-behavior-by-board-type) for that board type. You can reference the same board more than once in a playlist.
 - Playlist IDs must be unique and each playlist needs at least one board. Board references must resolve to initialized boards with unique top-level IDs.
 
 When the active playlist changes, UDB ends the current visit after any in-flight render returns and starts the new playlist at its first entry. The current visit continues while the same playlist wins. Off-hours take precedence, and on wake UDB starts the playlist that applies at that time.
 
+
+
+### Playlist and board conditions
+
+Add `when` to a playlist to activate it based on a datasource fact. A playlist
+with both `windows` and `when` needs a matching window and condition. A playlist
+with only `when` can match at any time. When matching playlists share a priority
+and at least one has a `when` condition, the first eligible playlist in config
+order wins.
+
+Add `when` to a board entry to show it only while that condition matches. An
+ineligible entry is skipped, and a playlist with no eligible entries yields to
+the next matching playlist. Both forms use the same
+[condition syntax](#combine-conditions) as board overrides, including `all`,
+`any`, `equals`, `lte`, and `gte`.
+
+This example assumes a readsb datasource named `local-aircraft` and configured
+boards named `flight-details`, `close-flight`, and `clock`. The aircraft
+playlist runs during the day when a fresh track is within 20 km. Inside that
+playlist, the close-flight board joins the rotation within 5 km.
+
+```json
+{
+  "scheduling": {
+    "timezone": "America/Toronto",
+    "default_playlist": "normal",
+    "playlists": [
+      {
+        "id": "aircraft",
+        "priority": 10,
+        "windows": [{ "start": "07:00", "end": "22:00" }],
+        "when": { "datasource": "local-aircraft", "field": "nearest_distance_km", "lte": 20 },
+        "boards": [
+          { "board": "flight-details", "durationSeconds": 10 },
+          {
+            "board": "close-flight",
+            "durationSeconds": 10,
+            "when": { "datasource": "local-aircraft", "field": "nearest_distance_km", "lte": 5 }
+          }
+        ]
+      },
+      { "id": "normal", "boards": [{ "board": "clock" }] }
+    ]
+  }
+}
+```
+
+When the current board's entry becomes ineligible, its visit ends after the
+current render returns. Changes to other entries leave the current visit and
+its duration in place. Give regularly rotating entries a positive duration
+so newly eligible entries get a turn.
+
+An explicit `default_playlist` honors its `when` and entry conditions when used
+as the fallback, regardless of its weekly windows. If that leaves the display
+with no eligible boards, it shows black and checks again on the next scheduling
+evaluation. The implicit fallback still includes all initialized boards, so use
+an explicit default playlist when a board should appear only under a condition.
+Board overrides take precedence over playlist selection. Off-hours take
+precedence over both.
 
 ## Data-driven board overrides
 

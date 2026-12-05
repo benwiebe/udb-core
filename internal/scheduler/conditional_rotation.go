@@ -1,0 +1,115 @@
+package scheduler
+
+import (
+	"context"
+	"image"
+	"log/slog"
+	"time"
+
+	"github.com/benwiebe/udb-core/internal/plugins"
+	"github.com/benwiebe/udb-plugin-library/types"
+)
+
+const schedulingFactsInterval = time.Second
+
+func (r *boardRotation) runWithConditions(ctx context.Context, boards []plugins.BoardEntry, playlists *PlaylistSchedule, power *PowerSchedule, overrides *BoardOverrideSchedule) {
+	var sources []types.SchedulingDatasource
+	if overrides != nil {
+		sources = overrides.sources
+	} else {
+		sources = playlists.sources
+	}
+	facts := make([]datasourceFacts, len(sources))
+	overridesSelection := newOverrideSelection(overrides)
+	timer := time.NewTimer(schedulingFactsInterval)
+	defer timer.Stop()
+	r.selectionChecks = timer.C
+	defer func() {
+		r.selectionChecks = nil
+		r.checkVisit = nil
+	}()
+
+	activePlaylist := &playlist{boards: boards}
+	var nextCheck, evaluatedAt time.Time
+	refresh := func(now time.Time) {
+		if now.Before(nextCheck) {
+			return
+		}
+		readSchedulingFacts(sources, facts)
+		overridesSelection.refresh(now, facts)
+		if playlists != nil {
+			activePlaylist = playlists.choose(now, facts)
+		}
+		evaluatedAt = now
+		nextCheck = now.Add(schedulingFactsInterval - time.Duration(now.Nanosecond()))
+		timer.Reset(time.Until(nextCheck))
+	}
+
+	var normal *playlist
+	nextNormal := 0
+	lastOverride := -1
+
+	for ctx.Err() == nil {
+		now := time.Now()
+		if power != nil && power.isOff(now) {
+			return
+		}
+		refresh(now)
+		var entry plugins.BoardEntry
+		currentOverride, currentEntry := -1, -1
+		if overridesSelection.active {
+			currentOverride, entry = overridesSelection.next(lastOverride)
+			lastOverride = currentOverride
+			slog.Debug("showing board override", "board", entry.Config.ID, "priority", overridesSelection.priority)
+		} else {
+			if lastOverride >= 0 && activePlaylist != nil {
+				slog.Info("resuming playlist after board override", "playlist", activePlaylist.id)
+			}
+			lastOverride = -1
+			if activePlaylist != normal {
+				normal = activePlaylist
+				nextNormal = 0
+			}
+			if normal != nil {
+				currentEntry = normal.nextEntry(nextNormal, evaluatedAt, facts)
+				if currentEntry >= 0 {
+					entry = normal.boards[currentEntry]
+					nextNormal = (currentEntry + 1) % len(normal.boards)
+				}
+			}
+		}
+
+		visit, cancel := context.WithCancel(ctx)
+		r.checkVisit = func() bool {
+			now := time.Now()
+			if power != nil && power.isOff(now) {
+				cancel()
+				return false
+			}
+			refresh(now)
+			var valid bool
+			if currentOverride >= 0 {
+				valid = overridesSelection.active && overridesSelection.eligible(currentOverride)
+			} else {
+				valid = !overridesSelection.active && activePlaylist == normal &&
+					(currentEntry < 0 || normal.entryEligible(currentEntry, evaluatedAt, facts))
+			}
+			if !valid {
+				cancel()
+			}
+			return valid
+		}
+		if currentOverride < 0 && currentEntry < 0 {
+			if r.blank == nil {
+				r.blank = image.NewGray(image.Rect(0, 0, 1, 1))
+			}
+			draw := func() { r.render(visit, r.blank, "") }
+			draw()
+			r.holdFrame(visit, nil, nil, draw)
+		} else {
+			r.runBoard(visit, entry)
+		}
+		cancel()
+		r.checkVisit = nil
+	}
+}

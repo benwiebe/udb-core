@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"fmt"
 	"image"
 	"log/slog"
 	"os"
@@ -96,14 +95,10 @@ func initializeRotation(ctx context.Context, appConfig *config.RootConfig, regis
 	boards := plugins.LoadBoards(pluginData, appConfig.Boards, report, done)
 	plugins.WireDatasources(boards, datasourceMap, report)
 	initializedBoards := plugins.InitBoards(boards, dims, report, done)
-	playlists, err := scheduler.NewPlaylistSchedule(appConfig.Scheduling, appConfig.Boards, initializedBoards)
-	if err != nil {
-		return nil, nil, nil, fmt.Errorf("invalid playlist schedule: %w", err)
-	}
-	overrides, err := scheduler.NewBoardOverrideSchedule(appConfig.Scheduling.BoardOverrides, appConfig.Boards,
+	playlists, overrides, err := scheduler.NewSchedules(appConfig.Scheduling, appConfig.Boards,
 		initializedBoards, appConfig.Datasources, loadedDatasources, datasourceMap)
 	if err != nil {
-		return nil, nil, nil, fmt.Errorf("invalid board override schedule: %w", err)
+		return nil, nil, nil, err
 	}
 	return initializedBoards, playlists, overrides, nil
 }

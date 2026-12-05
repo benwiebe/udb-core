@@ -19,7 +19,7 @@ func Run(ctx context.Context, d display.Display, boards []plugins.BoardEntry, pl
 func runRotation(ctx context.Context, d display.Display, boards []plugins.BoardEntry, playlists *PlaylistSchedule, schedule *PowerSchedule) {
 	r := newBoardRotation(ctx, d, schedule)
 	defer r.stopBrightnessTimer()
-	r.run(ctx, boards, playlists, schedule)
+	r.run(ctx, boards, playlists, schedule, nil)
 }
 
 func newBoardRotation(ctx context.Context, d display.Display, schedule *PowerSchedule) *boardRotation {
@@ -41,7 +41,11 @@ func (r *boardRotation) stopBrightnessTimer() {
 	}
 }
 
-func (r *boardRotation) run(ctx context.Context, boards []plugins.BoardEntry, playlists *PlaylistSchedule, schedule *PowerSchedule) {
+func (r *boardRotation) run(ctx context.Context, boards []plugins.BoardEntry, playlists *PlaylistSchedule, schedule *PowerSchedule, overrides *BoardOverrideSchedule) {
+	if overrides != nil || (playlists != nil && playlists.conditional) {
+		r.runWithConditions(ctx, boards, playlists, schedule, overrides)
+		return
+	}
 	r.playlists = playlists
 	if playlists == nil {
 		r.runBoards(ctx, boards)
@@ -119,6 +123,7 @@ func runDisplaySchedule(ctx context.Context, d display.ScheduledDisplay, schedul
 
 type boardRotation struct {
 	display          display.Display
+	blank            image.Image
 	playlists        *PlaylistSchedule
 	activePlaylist   *playlist
 	schedule         *PowerSchedule

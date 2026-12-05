@@ -66,11 +66,10 @@ func RunWithSplash(ctx context.Context, d display.ScheduledDisplay, schedule *Po
 				r.holdFrame(active, nil, nil, draw)
 				return
 			}
-			if result.overrides != nil {
-				r.runWithOverrides(active, result.boards, result.playlists, schedule, result.overrides)
-			} else {
-				r.run(active, result.boards, result.playlists, schedule)
+			if result.playlists != nil && result.playlists.conditional {
+				r.blank = image.NewGray(splashFrame(false).Bounds())
 			}
+			r.run(active, result.boards, result.playlists, schedule, result.overrides)
 		})
 	}()
 

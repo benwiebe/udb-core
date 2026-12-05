@@ -3,6 +3,8 @@ package scheduler
 import (
 	"context"
 	"encoding/json"
+	"image"
+	"image/color"
 	"slices"
 	"strings"
 	"testing"
@@ -11,6 +13,7 @@ import (
 
 	"github.com/benwiebe/udb-core/internal/config"
 	"github.com/benwiebe/udb-core/internal/plugins"
+	"github.com/benwiebe/udb-plugin-library/types"
 )
 
 func playlistBoardConfigs(boards []plugins.BoardEntry) config.BoardsConfig {
@@ -204,6 +207,185 @@ func TestRunScheduledWakesIntoCurrentPlaylist(t *testing.T) {
 		}
 		if len(timed.contexts) != 1 || !timed.contexts[0].Now.Equal(start.Add(3*time.Minute)) {
 			t.Errorf("expected timed playlist to start on wake, got %v", timed.contexts)
+		}
+	})
+}
+
+func TestConditionalPlaylistsMatchWindowsAndFacts(t *testing.T) {
+	boards := []plugins.BoardEntry{{Config: config.BoardConfig{ID: "board"}}}
+	feed := &factDatasource{}
+	feeds := map[string]types.Datasource{"feed": feed}
+	var cfg config.RootConfig
+	if err := json.Unmarshal([]byte(`{
+		"datasources":[{"id":"feed"}],
+		"scheduling":{
+			"timezone":"UTC","default_playlist":"fallback",
+			"playlists":[
+				{"id":"timed-live","priority":20,"windows":[{"start":"09:00","end":"11:00"}],
+				 "when":{"datasource":"feed","field":"phase","equals":"live"},
+				 "boards":[{"board":"board","when":{"datasource":"feed","field":"away","equals":true}}]},
+				{"id":"live","priority":20,
+				 "when":{"datasource":"feed","field":"phase","equals":"live"},"boards":[{"board":"board"}]},
+				{"id":"morning","priority":10,"windows":[{"start":"08:00","end":"12:00"}],"boards":[{"board":"board"}]},
+				{"id":"fallback","boards":[{"board":"board"}]}
+			]
+		}
+	}`), &cfg); err != nil {
+		t.Fatal(err)
+	}
+	schedule, _, err := NewSchedules(cfg.Scheduling, playlistBoardConfigs(boards), boards, cfg.Datasources, feeds, feeds)
+	if err != nil {
+		t.Fatal(err)
+	}
+	date := time.Date(2026, 12, 5, 0, 0, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		hour       int
+		live, away bool
+		want       string
+	}{
+		{10, true, true, "timed-live"},
+		{10, true, false, "live"},
+		{11, true, true, "live"},
+		{10, false, true, "morning"},
+		{12, false, true, "fallback"},
+	} {
+		now := date.Add(time.Duration(tc.hour) * time.Hour)
+		liveUntil := now
+		if tc.live {
+			liveUntil = now.Add(time.Minute)
+		}
+		feed.setFact("phase", types.SchedulingFact{Value: "live", ValidUntil: liveUntil})
+		feed.setFact("away", types.SchedulingFact{Value: tc.away, ValidUntil: now.Add(time.Minute)})
+		facts := make([]datasourceFacts, len(schedule.sources))
+		readSchedulingFacts(schedule.sources, facts)
+		if got := schedule.choose(now, facts).id; got != tc.want {
+			t.Errorf("at %s with live %t and away %t selected %q, want %q", now, tc.live, tc.away, got, tc.want)
+		}
+	}
+}
+
+func TestPlaylistEntryChangesDoNotRestartOtherVisits(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		start := time.Now()
+		clock := &fakeDynamicBoard{frameDuration: time.Minute}
+		gated := &fakeDynamicBoard{frameDuration: time.Minute}
+		next := &fakeDynamicBoard{frameDuration: time.Minute}
+		boards := []plugins.BoardEntry{makeEntry(clock, 4), makeEntry(gated, 0), makeEntry(next, 0)}
+		for i, id := range []string{"clock", "gated", "next"} {
+			boards[i].Config.ID = id
+		}
+		var cfg config.RootConfig
+		if err := json.Unmarshal([]byte(`{
+			"datasources":[{"id":"feed"}],
+			"scheduling":{
+				"default_playlist":"normal",
+				"playlists":[{"id":"normal","boards":[
+					{"board":"clock"},
+					{"board":"gated","when":{"datasource":"feed","field":"phase","equals":"live"}},
+					{"board":"next"}
+				]}]
+			}
+		}`), &cfg); err != nil {
+			t.Fatal(err)
+		}
+		feed := &factDatasource{}
+		feeds := map[string]types.Datasource{"feed": feed}
+		playlists, _, err := NewSchedules(cfg.Scheduling, playlistBoardConfigs(boards), boards, cfg.Datasources, feeds, feeds)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			Run(ctx, &fakeDisplay{}, boards, playlists)
+		}()
+		time.Sleep(500 * time.Millisecond)
+		feed.setFact("phase", types.SchedulingFact{Value: "live", ValidUntil: start.Add(5 * time.Second)})
+		time.Sleep(5 * time.Second)
+		cancel()
+		<-done
+		for _, tc := range []struct {
+			board *fakeDynamicBoard
+			at    time.Duration
+		}{{clock, 0}, {gated, 4 * time.Second}, {next, 5 * time.Second}} {
+			want := start.Add(tc.at)
+			if len(tc.board.contexts) != 1 || !tc.board.contexts[0].Now.Equal(want) {
+				t.Errorf("got visits %+v, want one at %v", tc.board.contexts, want)
+			}
+		}
+	})
+}
+
+type playlistTestDisplay struct {
+	scheduledTestDisplay
+	frames []image.Image
+}
+
+func (d *playlistTestDisplay) Render(frame image.Image) error {
+	d.frames = append(d.frames, frame)
+	return nil
+}
+
+func TestConditionalFallbackBlanksAndSharesFactsWithOverrides(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		start := time.Now()
+		normal := &fakeDynamicBoard{frameDuration: time.Minute}
+		priority := &fakeDynamicBoard{frameDuration: time.Minute}
+		boards := []plugins.BoardEntry{makeEntry(normal, 0), makeEntry(priority, 5)}
+		boards[0].Config.ID, boards[1].Config.ID = "normal", "priority"
+		var cfg config.RootConfig
+		if err := json.Unmarshal([]byte(`{
+			"datasources":[{"id":"feed"}],
+			"scheduling":{
+				"default_playlist":"filtered",
+				"playlists":[{"id":"filtered","boards":[
+					{"board":"normal","when":{"datasource":"feed","field":"phase","equals":"live"}}
+				]}],
+				"board_overrides":[{"board":"priority","when":{"datasource":"feed","field":"away","equals":true}}]
+			}
+		}`), &cfg); err != nil {
+			t.Fatal(err)
+		}
+		feed := &factDatasource{}
+		feeds := map[string]types.Datasource{"feed": feed}
+		display := &playlistTestDisplay{}
+		splash := image.NewRGBA(image.Rect(0, 0, 64, 32))
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		done := make(chan error, 1)
+		go func() {
+			done <- RunWithSplash(ctx, display, nil, func(bool, bool) image.Image { return splash }, nil,
+				func(plugins.StartupErrorReporter) ([]plugins.BoardEntry, *PlaylistSchedule, *BoardOverrideSchedule, error) {
+					playlists, overrides, err := NewSchedules(cfg.Scheduling, playlistBoardConfigs(boards), boards, cfg.Datasources, feeds, feeds)
+					return boards, playlists, overrides, err
+				})
+		}()
+		synctest.Wait()
+		time.Sleep(500 * time.Millisecond)
+		feed.setFact("phase", types.SchedulingFact{Value: "live", ValidUntil: start.Add(4 * time.Second)})
+		time.Sleep(time.Second)
+		feed.setFact("away", types.SchedulingFact{Value: true, ValidUntil: start.Add(3 * time.Second)})
+		time.Sleep(3 * time.Second)
+		cancel()
+		if err := <-done; err != nil {
+			t.Fatal(err)
+		}
+		if reads := feed.reads.Load(); reads != 5 {
+			t.Errorf("shared datasource was read %d times, want once at startup and once per second", reads)
+		}
+		if len(display.frames) != 6 {
+			t.Fatalf("expected splash, blank, playlist, override, playlist, blank, got %d frames", len(display.frames))
+		}
+		for _, i := range []int{1, 5} {
+			blank := display.frames[i]
+			if blank.Bounds() != splash.Bounds() || blank.At(0, 0) != (color.Gray{}) {
+				t.Errorf("frame %d is not a full-size black frame", i)
+			}
+		}
+		if len(normal.contexts) != 2 || len(priority.contexts) != 1 || !priority.contexts[0].Now.Equal(start.Add(2*time.Second)) {
+			t.Errorf("unexpected playlist and override visits: %+v, %+v", normal.contexts, priority.contexts)
 		}
 	})
 }

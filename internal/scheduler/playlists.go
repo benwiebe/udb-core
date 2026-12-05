@@ -10,24 +10,58 @@ import (
 
 	"github.com/benwiebe/udb-core/internal/config"
 	"github.com/benwiebe/udb-core/internal/plugins"
+	"github.com/benwiebe/udb-plugin-library/types"
 )
 
 type playlist struct {
-	id       string
-	priority int
-	boards   []plugins.BoardEntry
+	id              string
+	priority        int
+	boards          []plugins.BoardEntry
+	when            *condition
+	entryConditions []*condition
+	window          *[(minutesPerWeek + 63) / 64]uint64
 }
 
-// PlaylistSchedule selects an ordered rotation for each minute of the local week.
+// PlaylistSchedule resolves the normal rotation from weekly windows and facts.
 type PlaylistSchedule struct {
-	location *time.Location
-	fallback *playlist
-	byMinute [minutesPerWeek]*playlist
+	location    *time.Location
+	fallback    *playlist
+	byMinute    [minutesPerWeek]*playlist
+	ordered     []*playlist
+	conditional bool
+	sources     []types.SchedulingDatasource
+}
+
+// NewSchedules validates playlist and override conditions against the same
+// datasource catalogs, so each provider is read once per evaluation.
+func NewSchedules(scheduling config.SchedulingConfig, configured config.BoardsConfig, initialized []plugins.BoardEntry,
+	datasources config.DatasourcesConfig, loaded, started map[string]types.Datasource,
+) (*PlaylistSchedule, *BoardOverrideSchedule, error) {
+	sources := newSchedulingSources(datasources, loaded, started)
+	playlists, err := newPlaylistSchedule(scheduling, configured, initialized, sources)
+	if err != nil {
+		return nil, nil, fmt.Errorf("invalid playlist schedule: %w", err)
+	}
+	overrides, err := newBoardOverrideSchedule(scheduling.BoardOverrides, configured, initialized, sources)
+	if err != nil {
+		return nil, nil, fmt.Errorf("invalid board override schedule: %w", err)
+	}
+	if playlists != nil {
+		playlists.sources = sources.providers
+	}
+	if overrides != nil {
+		overrides.sources = sources.providers
+	}
+	return playlists, overrides, nil
 }
 
 // NewPlaylistSchedule resolves playlist references against initialized boards.
 // A nil schedule uses the top-level board rotation directly.
 func NewPlaylistSchedule(scheduling config.SchedulingConfig, configured config.BoardsConfig, initialized []plugins.BoardEntry) (*PlaylistSchedule, error) {
+	return newPlaylistSchedule(scheduling, configured, initialized, newSchedulingSources(nil, nil, nil))
+}
+
+func newPlaylistSchedule(scheduling config.SchedulingConfig, configured config.BoardsConfig, initialized []plugins.BoardEntry, sources *schedulingSources) (*PlaylistSchedule, error) {
 	if len(scheduling.Playlists) == 0 && scheduling.DefaultPlaylist == "" {
 		return nil, nil
 	}
@@ -55,13 +89,7 @@ func NewPlaylistSchedule(scheduling config.SchedulingConfig, configured config.B
 	schedule := &PlaylistSchedule{location: location, fallback: &playlist{boards: initialized}}
 	playlistsByID := make(map[string]*playlist, len(scheduling.Playlists))
 
-	// Process lower priorities first so equal-priority overlaps are detected
-	// even if a higher-priority playlist covers the same time.
-	playlists := slices.Clone(scheduling.Playlists)
-	slices.SortStableFunc(playlists, func(a, b config.PlaylistConfig) int {
-		return cmp.Compare(a.Priority, b.Priority)
-	})
-	for _, cfg := range playlists {
+	for _, cfg := range scheduling.Playlists {
 		if cfg.ID == "" {
 			return nil, fmt.Errorf("playlist id must be nonempty")
 		}
@@ -73,7 +101,15 @@ func NewPlaylistSchedule(scheduling config.SchedulingConfig, configured config.B
 		}
 
 		p := &playlist{id: cfg.ID, priority: cfg.Priority, boards: make([]plugins.BoardEntry, 0, len(cfg.Boards))}
-		for _, ref := range cfg.Boards {
+		if cfg.When != nil {
+			when, err := compileCondition(*cfg.When, sources.resolve)
+			if err != nil {
+				return nil, fmt.Errorf("playlist %q.when: %w", cfg.ID, err)
+			}
+			p.when = &when
+			schedule.conditional = true
+		}
+		for i, ref := range cfg.Boards {
 			board, exists := boardsByID[ref.Board]
 			if !exists {
 				return nil, fmt.Errorf("playlist %q references unknown board %q", cfg.ID, ref.Board)
@@ -89,26 +125,53 @@ func NewPlaylistSchedule(scheduling config.SchedulingConfig, configured config.B
 				}
 				entry.Config.DurationSeconds = seconds
 			}
+			if ref.When != nil {
+				when, err := compileCondition(*ref.When, sources.resolve)
+				if err != nil {
+					return nil, fmt.Errorf("playlist %q, boards[%d] %q.when: %w", cfg.ID, i, ref.Board, err)
+				}
+				if p.entryConditions == nil {
+					p.entryConditions = make([]*condition, len(cfg.Boards))
+				}
+				p.entryConditions[i] = &when
+				schedule.conditional = true
+			}
 			p.boards = append(p.boards, entry)
 		}
 
-		for i, window := range cfg.Windows {
-			var overlap *playlist
-			if err := eachWindowMinute(window, func(minute int) {
-				current := schedule.byMinute[minute]
-				if current != nil && current != p && current.priority == p.priority {
-					overlap = current
-					return
+		if len(cfg.Windows) != 0 {
+			p.window = new([(minutesPerWeek + 63) / 64]uint64)
+			for i, window := range cfg.Windows {
+				if err := eachWindowMinute(window, func(minute int) {
+					p.window[minute/64] |= uint64(1) << (minute % 64)
+				}); err != nil {
+					return nil, fmt.Errorf("playlist %q, windows[%d]: %w", cfg.ID, i, err)
 				}
-				schedule.byMinute[minute] = p
-			}); err != nil {
-				return nil, fmt.Errorf("playlist %q, windows[%d]: %w", cfg.ID, i, err)
-			}
-			if overlap != nil {
-				return nil, fmt.Errorf("playlists %q and %q overlap at priority %d", overlap.id, p.id, p.priority)
 			}
 		}
 		playlistsByID[p.id] = p
+		schedule.ordered = append(schedule.ordered, p)
+	}
+	slices.SortStableFunc(schedule.ordered, func(a, b *playlist) int {
+		return cmp.Compare(b.priority, a.priority)
+	})
+
+	// Keep rejecting equal-priority overlaps between playlists with only
+	// weekly activation windows, even when a higher priority masks them.
+	for _, p := range slices.Backward(schedule.ordered) {
+		if p.when != nil || p.window == nil {
+			continue
+		}
+		for minute := range schedule.byMinute {
+			if !p.inWindow(minute) {
+				continue
+			}
+			current := schedule.byMinute[minute]
+			if current != nil && current.priority == p.priority {
+				return nil, fmt.Errorf("playlists %q and %q overlap at priority %d", p.id, current.id, p.priority)
+			}
+			schedule.byMinute[minute] = p
+		}
 	}
 	if id := scheduling.DefaultPlaylist; id != "" {
 		fallback := playlistsByID[id]
@@ -125,6 +188,50 @@ func (s *PlaylistSchedule) at(now time.Time) *playlist {
 		return p
 	}
 	return s.fallback
+}
+
+func (p *playlist) inWindow(minute int) bool {
+	return p.window[minute/64]&(uint64(1)<<(minute%64)) != 0
+}
+
+func (p *playlist) entryEligible(index int, now time.Time, facts []datasourceFacts) bool {
+	if p.entryConditions == nil || p.entryConditions[index] == nil {
+		return true
+	}
+	return p.entryConditions[index].mismatch(now, facts).reason == ""
+}
+
+func (p *playlist) nextEntry(start int, now time.Time, facts []datasourceFacts) int {
+	for offset := range len(p.boards) {
+		index := (start + offset) % len(p.boards)
+		if p.entryEligible(index, now, facts) {
+			return index
+		}
+	}
+	return -1
+}
+
+func (p *playlist) eligible(now time.Time, facts []datasourceFacts) bool {
+	return (p.when == nil || p.when.mismatch(now, facts).reason == "") && p.nextEntry(0, now, facts) >= 0
+}
+
+func (s *PlaylistSchedule) choose(now time.Time, facts []datasourceFacts) *playlist {
+	if !s.conditional {
+		return s.at(now)
+	}
+	minute := minuteOfWeek(now.In(s.location))
+	for _, p := range s.ordered {
+		if p.window == nil && p.when == nil {
+			continue // A playlist without activation criteria can serve as the fallback.
+		}
+		if (p.window == nil || p.inWindow(minute)) && p.eligible(now, facts) {
+			return p
+		}
+	}
+	if s.fallback.eligible(now, facts) {
+		return s.fallback
+	}
+	return nil
 }
 
 func (s *PlaylistSchedule) waitForChange(ctx context.Context, active *playlist) {
