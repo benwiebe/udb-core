@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"maps"
+	"math"
 	"slices"
 	"strings"
 	"sync"
@@ -26,8 +27,9 @@ type factDatasource struct {
 
 func (d *factDatasource) SchedulingFields() map[string]types.SchedulingField {
 	return map[string]types.SchedulingField{
-		"phase": {EnumValues: []string{"live", "intermission"}},
-		"away":  {},
+		"phase":    {EnumValues: []string{"live", "intermission"}},
+		"away":     {},
+		"distance": {Numeric: true, Unit: "km"},
 	}
 }
 
@@ -58,6 +60,13 @@ func TestBoardOverrideValidation(t *testing.T) {
 		{"unknown field", "game", "5", `{"datasource":"feed","field":"status","equals":"live"}`, "no scheduling field"},
 		{"unknown enum", "game", "5", `{"datasource":"feed","field":"phase","equals":"final"}`, "requires one of"},
 		{"wrong type", "game", "5", `{"datasource":"feed","field":"away","equals":"false"}`, "requires a boolean"},
+		{"number required", "game", "5", `{"datasource":"feed","field":"distance","lte":"10"}`, "must be a finite number"},
+		{"null threshold", "game", "5", `{"datasource":"feed","field":"distance","gte":null}`, "must be a finite number"},
+		{"overflowing threshold", "game", "5", `{"datasource":"feed","field":"distance","lte":1e400}`, "invalid lte"},
+		{"numeric operator on enum", "game", "5", `{"datasource":"feed","field":"phase","lte":10}`, "requires a numeric field"},
+		{"equals on numeric field", "game", "5", `{"datasource":"feed","field":"distance","equals":"10"}`, "requires lte or gte"},
+		{"multiple operators", "game", "5", `{"datasource":"feed","field":"distance","gte":1,"lte":10}`, "exactly one"},
+		{"group with an operator", "game", "5", `{"all":[` + live + `],"lte":10}`, "exactly one"},
 		{"empty group", "game", "5", `{"any":[]}`, "at least one condition"},
 		{"both groups", "game", "5", `{"all":[` + live + `],"any":[` + live + `]}`, "exactly one"},
 	}
@@ -260,4 +269,64 @@ func TestBoardOverrideYieldsToOffHoursAndRechecksOnWake(t *testing.T) {
 			t.Fatalf("expected override before sleep and normal board on wake, got %v and %v", hockey.contexts, normal.contexts)
 		}
 	})
+}
+
+func TestNumericBoardOverridesUseInclusiveThresholds(t *testing.T) {
+	now := time.Now()
+	var cfg config.SchedulingConfig
+	if err := json.Unmarshal([]byte(`{"board_overrides":[
+		{"board":"flight-details","priority":5,"when":{"datasource":"feed","field":"distance","lte":20}},
+		{"board":"close-flight","priority":10,"when":{"all":[
+			{"datasource":"feed","field":"distance","gte":0},
+			{"datasource":"feed","field":"distance","lte":5}
+		]}}
+	]}`), &cfg); err != nil {
+		t.Fatal(err)
+	}
+	boards := []plugins.BoardEntry{
+		{Config: config.BoardConfig{ID: "flight-details", DurationSeconds: 5}},
+		{Config: config.BoardConfig{ID: "close-flight", DurationSeconds: 5}},
+	}
+	feed := &factDatasource{}
+	feeds := map[string]types.Datasource{"feed": feed}
+	overrides, err := NewBoardOverrideSchedule(cfg.BoardOverrides, playlistBoardConfigs(boards), boards,
+		config.DatasourcesConfig{{Id: "feed"}}, feeds, feeds)
+	if err != nil {
+		t.Fatal(err)
+	}
+	selection := newOverrideSelection(overrides)
+	for _, tc := range []struct {
+		name       string
+		value      any
+		validUntil time.Time
+		want       string
+	}{
+		{"below lower threshold", -0.1, now.Add(time.Second), "flight-details"},
+		{"zero", float64(0), now.Add(time.Second), "close-flight"},
+		{"at close threshold", float64(5), now.Add(time.Second), "close-flight"},
+		{"between thresholds", 5.1, now.Add(time.Second), "flight-details"},
+		{"at wide threshold", float64(20), now.Add(time.Second), "flight-details"},
+		{"outside both", float64(21), now.Add(time.Second), ""},
+		{"missing", nil, time.Time{}, ""},
+		{"expired", float64(0), now, ""},
+		{"wrong type", "4", now.Add(time.Second), ""},
+		{"nan", math.NaN(), now.Add(time.Second), ""},
+		{"infinite", math.Inf(-1), now.Add(time.Second), ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			feed.facts = nil
+			if tc.value != nil {
+				feed.setFact("distance", types.SchedulingFact{Value: tc.value, ValidUntil: tc.validUntil})
+			}
+			selection.refresh(now)
+			got := ""
+			if selection.active {
+				_, entry := selection.next(-1)
+				got = entry.Config.ID
+			}
+			if got != tc.want {
+				t.Errorf("selected %q, want %q", got, tc.want)
+			}
+		})
+	}
 }

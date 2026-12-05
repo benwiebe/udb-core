@@ -32,6 +32,7 @@ type overrideCondition struct {
 	datasource string
 	field      string
 	expected   any
+	operator   comparisonOperator
 	children   []overrideCondition
 	any        bool
 }
@@ -41,6 +42,14 @@ type schedulingSource struct {
 	fields map[string]types.SchedulingField
 	loaded bool
 }
+
+type comparisonOperator string
+
+const (
+	compareEqual   comparisonOperator = "equals"
+	compareAtMost  comparisonOperator = "lte"
+	compareAtLeast comparisonOperator = "gte"
+)
 
 // NewBoardOverrideSchedule resolves rule references and validates them against
 // the scheduling catalogs of initialized datasources.
@@ -151,7 +160,8 @@ func NewBoardOverrideSchedule(
 
 func compileCondition(cfg config.ConditionConfig, resolve func(string) (schedulingSource, error)) (overrideCondition, error) {
 	if cfg.All != nil || cfg.Any != nil {
-		if (cfg.All != nil && cfg.Any != nil) || cfg.Datasource != "" || cfg.Field != "" || cfg.Equals != nil {
+		if (cfg.All != nil && cfg.Any != nil) || cfg.Datasource != "" || cfg.Field != "" ||
+			cfg.Equals != nil || cfg.LTE != nil || cfg.GTE != nil {
 			return overrideCondition{}, fmt.Errorf("use exactly one comparison, all group, or any group")
 		}
 		group, name := cfg.All, "all"
@@ -171,17 +181,43 @@ func compileCondition(cfg config.ConditionConfig, resolve func(string) (scheduli
 		}
 		return condition, nil
 	}
-	if cfg.Datasource == "" || cfg.Field == "" || cfg.Equals == nil {
-		return overrideCondition{}, fmt.Errorf("a comparison requires datasource, field, and equals")
+	if cfg.Datasource == "" || cfg.Field == "" {
+		return overrideCondition{}, fmt.Errorf("a comparison requires datasource and field")
 	}
+	var operator comparisonOperator
+	var operand json.RawMessage
+	for _, comparison := range [...]struct {
+		operator comparisonOperator
+		operand  json.RawMessage
+	}{
+		{compareEqual, cfg.Equals},
+		{compareAtMost, cfg.LTE},
+		{compareAtLeast, cfg.GTE},
+	} {
+		if comparison.operand == nil {
+			continue
+		}
+		if operator != "" {
+			return overrideCondition{}, fmt.Errorf("a comparison requires exactly one of equals, lte, or gte")
+		}
+		operator, operand = comparison.operator, comparison.operand
+	}
+	if operator == "" {
+		return overrideCondition{}, fmt.Errorf("a comparison requires exactly one of equals, lte, or gte")
+	}
+
 	var expected any
-	if err := json.Unmarshal(cfg.Equals, &expected); err != nil {
-		return overrideCondition{}, fmt.Errorf("invalid equals value: %w", err)
+	if err := json.Unmarshal(operand, &expected); err != nil {
+		return overrideCondition{}, fmt.Errorf("invalid %s value: %w", operator, err)
 	}
-	switch expected.(type) {
-	case string, bool:
-	default:
-		return overrideCondition{}, fmt.Errorf("equals must be a string or boolean")
+	if operator != compareEqual {
+		if _, ok := expected.(float64); !ok {
+			return overrideCondition{}, fmt.Errorf("%s must be a finite number", operator)
+		}
+	} else if _, boolean := expected.(bool); !boolean {
+		if _, enum := expected.(string); !enum {
+			return overrideCondition{}, fmt.Errorf("equals must be a string or boolean")
+		}
 	}
 	source, err := resolve(cfg.Datasource)
 	if err != nil {
@@ -192,15 +228,24 @@ func compileCondition(cfg config.ConditionConfig, resolve func(string) (scheduli
 		if !exists {
 			return overrideCondition{}, fmt.Errorf("datasource %q has no scheduling field %q", cfg.Datasource, cfg.Field)
 		}
-		if len(field.EnumValues) == 0 {
+		switch {
+		case field.Numeric:
+			if operator == compareEqual {
+				return overrideCondition{}, fmt.Errorf("numeric field %q on datasource %q requires lte or gte", cfg.Field, cfg.Datasource)
+			}
+		case operator != compareEqual:
+			return overrideCondition{}, fmt.Errorf("%s requires a numeric field, but %q on datasource %q is not numeric", operator, cfg.Field, cfg.Datasource)
+		case len(field.EnumValues) == 0:
 			if _, ok := expected.(bool); !ok {
 				return overrideCondition{}, fmt.Errorf("datasource %q field %q requires a boolean", cfg.Datasource, cfg.Field)
 			}
-		} else if value, ok := expected.(string); !ok || !slices.Contains(field.EnumValues, value) {
-			return overrideCondition{}, fmt.Errorf("datasource %q field %q requires one of %v", cfg.Datasource, cfg.Field, field.EnumValues)
+		default:
+			if value, ok := expected.(string); !ok || !slices.Contains(field.EnumValues, value) {
+				return overrideCondition{}, fmt.Errorf("datasource %q field %q requires one of %v", cfg.Datasource, cfg.Field, field.EnumValues)
+			}
 		}
 	}
-	return overrideCondition{source: source.index, datasource: cfg.Datasource, field: cfg.Field, expected: expected}, nil
+	return overrideCondition{source: source.index, datasource: cfg.Datasource, field: cfg.Field, expected: expected, operator: operator}, nil
 }
 
 type conditionMismatch struct {
@@ -241,7 +286,7 @@ func (c overrideCondition) mismatch(now time.Time, facts []datasourceFacts) cond
 		switch {
 		case !fact.ValidUntil.After(now):
 			failure.reason = "fact expired"
-		case fact.Value != c.expected:
+		case !c.matchesValue(fact.Value):
 			failure.reason = "fact changed"
 		}
 	} else if previous, ok := snapshot.previous[c.field]; ok && !previous.ValidUntil.After(now) {
@@ -250,6 +295,21 @@ func (c overrideCondition) mismatch(now time.Time, facts []datasourceFacts) cond
 		failure.reason = "fact unavailable"
 	}
 	return failure
+}
+
+func (c overrideCondition) matchesValue(value any) bool {
+	if c.operator == compareEqual {
+		return value == c.expected
+	}
+	number, ok := value.(float64)
+	if !ok || math.IsNaN(number) || math.IsInf(number, 0) {
+		return false
+	}
+	threshold := c.expected.(float64)
+	if c.operator == compareAtMost {
+		return number <= threshold
+	}
+	return number >= threshold
 }
 
 type overrideSelection struct {

@@ -283,13 +283,14 @@ type Datasource interface {
 
 Implement `types.SchedulingDatasource` to expose facts for
 [data-driven board overrides](CONFIGURATION.md#data-driven-board-overrides).
-Declare stable field names, descriptions, and allowed enum values in
-`SchedulingFields()`. An empty enum list declares a boolean. Document the
-supported fields for each datasource type.
+Declare stable field names and descriptions in `SchedulingFields()`. Set
+`EnumValues` for an enum or `Numeric: true` and an optional `Unit` for a
+number. A field with neither set is a boolean. Document the supported fields
+and units for each datasource type.
 
 `SchedulingFacts()` returns one consistent, concurrency-safe snapshot of
-cached observations. Each value is a bool or a string with a
-`ValidUntil` deadline derived from the evidence that supports it. Omit unknown
+cached observations. Each value is a bool, enum string, or finite `float64` with
+a `ValidUntil` deadline derived from the evidence that supports it. Omit unknown
 values. Keep this method prompt and safe to call alongside board rendering.
 `DataChanged()` continues to signal redraws.
 

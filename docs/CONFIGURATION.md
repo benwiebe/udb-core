@@ -211,11 +211,19 @@ Off-hours take precedence, and UDB checks current facts again on wake.
 
 ### Combine conditions
 
-A comparison uses `datasource`, `field`, and `equals`. Use a string for an
-enum field or a JSON boolean for a boolean field. An `all` group requires every
-child to match. An `any` group requires at least one. Groups must be nonempty
-and may contain other groups or comparisons from different feeds. Missing or
-expired facts fail their comparisons, including equality to `false`.
+A comparison uses `datasource`, `field`, and one operator.
+
+- `equals` compares a JSON boolean or a string from the field's enum.
+- `lte` matches a numeric fact at or below the threshold. `gte` matches
+  at or above it. Use a finite JSON number in the field's documented unit.
+  For example, `{"datasource":"local-aircraft","field":"nearest_distance_km","lte":5}`
+  matches a fresh aircraft position within 5 km of the datasource's reference location.
+
+An `all` group requires every child to match. An `any` group requires at least
+one. Groups must be nonempty and may contain other groups or comparisons from
+different feeds. Use an `all` group with separate `gte` and `lte` comparisons
+to set both ends of a numeric range. Missing or expired facts fail their
+comparisons, including equality to `false`.
 
 Add this third rule to give the Senators scoreboard priority during live
 overtime or a home power play:

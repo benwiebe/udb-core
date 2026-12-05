@@ -20,6 +20,8 @@ type ConditionConfig struct {
 	Datasource string             `json:"datasource,omitempty"`
 	Field      string             `json:"field,omitempty"`
 	Equals     json.RawMessage    `json:"equals,omitempty"`
+	LTE        json.RawMessage    `json:"lte,omitempty"`
+	GTE        json.RawMessage    `json:"gte,omitempty"`
 	All        *[]ConditionConfig `json:"all,omitempty"`
 	Any        *[]ConditionConfig `json:"any,omitempty"`
 }
