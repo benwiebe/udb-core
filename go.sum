@@ -10,8 +10,12 @@ github.com/benwiebe/udb-plugin-library v0.13.0 h1:I6xnmzwBJjhejdD+xHQrjhwYAH4dHu
 github.com/benwiebe/udb-plugin-library v0.13.0/go.mod h1:yUaJZELm0pU63M4wT/8DZKwG45ZNJO8DLPw+0MMM+/U=
 github.com/benwiebe/udb-plugin-samples v0.6.1 h1:oPtZ4aaKTYYedg+5Ro6epSkolskCGM/VqcGypdKnUdc=
 github.com/benwiebe/udb-plugin-samples v0.6.1/go.mod h1:yKH6n5qcnB+hvoUO4jS44q5bxr1GBAnrQdTJt54lIro=
+github.com/benwiebe/udb-plugin-samples v0.6.2 h1:mJPYfLvPzoMjKNY+yQWra+ORurUfCUGbGQSObzO5gC0=
+github.com/benwiebe/udb-plugin-samples v0.6.2/go.mod h1:392clDEhiNfQKRYOGUvT2bcVmJu/eOUGrBvqu4X20as=
 github.com/benwiebe/udb-plugin-temporal v1.2.1 h1:ThaCWQI73NIlOMQKfusjSXOkaaNNhboLSM5xJbo8GNM=
 github.com/benwiebe/udb-plugin-temporal v1.2.1/go.mod h1:rVPrK2bOXTPNGAaQPT7XrzFNQ/LVkgJXKeFm5tft9xk=
+github.com/benwiebe/udb-plugin-temporal v1.4.0 h1:aI5pWY2dG0TxLnNJWi4FpumDr9of9xzhqZQ/Vi/3EIc=
+github.com/benwiebe/udb-plugin-temporal v1.4.0/go.mod h1:yPahmj9Tdok+jHSDf1ZSCH7cq5HEaxD2kYdwdHN0iZ8=
 github.com/creack/pty v1.1.9/go.mod h1:oKZEueFk5CKHvIhNR5MUki03XCEU+Q6VDXinZuGJ33E=
 github.com/disintegration/imaging v1.6.2/go.mod h1:44/5580QXChDfwIclfc/PCwrr44amcmDAg8hxG0Ewe4=
 github.com/emersion/go-ical v0.0.0-20240127095438-fc1c9d8fb2b6/go.mod h1:BEksegNspIkjCQfmzWgsgbu6KdeJ/4LwUZs7DMBzjzw=

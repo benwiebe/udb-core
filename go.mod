@@ -6,8 +6,8 @@ require github.com/tfk1410/go-rpi-rgb-led-matrix v0.0.0-20210404121211-ed43f29cb
 
 require (
 	github.com/benwiebe/udb-plugin-library v0.13.0
-	github.com/benwiebe/udb-plugin-samples v0.6.1
-	github.com/benwiebe/udb-plugin-temporal v1.2.1
+	github.com/benwiebe/udb-plugin-samples v0.6.2
+	github.com/benwiebe/udb-plugin-temporal v1.4.0
 	golang.org/x/image v0.42.0
 	golang.org/x/sys v0.43.0
 )
