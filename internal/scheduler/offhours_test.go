@@ -11,6 +11,7 @@ import (
 
 	"github.com/benwiebe/udb-core/internal/config"
 	"github.com/benwiebe/udb-core/internal/plugins"
+	"github.com/benwiebe/udb-plugin-library/types"
 )
 
 func testOffHours(t *testing.T, timezone string, windows ...config.WeeklyWindowConfig) *PowerSchedule {
@@ -180,6 +181,83 @@ func TestRunScheduledStartsAsleepAndStopsOnCancellation(t *testing.T) {
 		defer cancel()
 		RunScheduled(ctx, d, []plugins.BoardEntry{makeEntry(&fakeStaticBoard{}, 10)}, nil, hours)
 		if want := []displayEvent{{"sleep", start}}; !slices.Equal(d.events, want) {
+			t.Fatalf("got %v, want %v", d.events, want)
+		}
+	})
+}
+
+func TestDatasourceSleepWakeLeadAndDST(t *testing.T) {
+	hours := testOffHours(t, "America/Toronto",
+		config.WeeklyWindowConfig{Start: "00:00", End: "07:00"},
+		config.WeeklyWindowConfig{Start: "06:55", End: "07:05"},
+	)
+	for _, tc := range []struct {
+		at     string
+		asleep bool
+	}{
+		{"2026-11-29T06:59:59-05:00", true},
+		{"2026-11-29T07:00:00-05:00", false},
+		{"2026-11-29T07:05:00-05:00", false},
+	} {
+		at, err := time.Parse(time.RFC3339, tc.at)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := hours.datasourceSleeping(at); got != tc.asleep {
+			t.Errorf("%s: sleeping=%v, want %v", tc.at, got, tc.asleep)
+		}
+	}
+	dst := testOffHours(t, "America/Toronto", config.WeeklyWindowConfig{Start: "01:30", End: "01:59"})
+	at, err := time.Parse(time.RFC3339, "2026-11-01T01:58:00-04:00")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if dst.datasourceSleeping(at) {
+		t.Error("datasources should wake before off-hours end near a DST transition")
+	}
+	fallBack := testOffHours(t, "America/Toronto", config.WeeklyWindowConfig{Start: "01:30", End: "02:00"})
+	at, err = time.Parse(time.RFC3339, "2026-11-01T01:57:00-04:00")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fallBack.datasourceSleeping(at) {
+		t.Error("datasources should wake before the clock repeats an awake interval")
+	}
+	springForward := testOffHours(t, "America/Toronto", config.WeeklyWindowConfig{Start: "01:30", End: "03:02"})
+	at, err = time.Parse(time.RFC3339, "2026-03-08T01:57:00-05:00")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if springForward.datasourceSleeping(at) {
+		t.Error("datasources should wake before off-hours end after the clock jumps forward")
+	}
+}
+
+type powerTestDatasource struct {
+	fakeDatasource
+	events []displayEvent
+}
+
+func (d *powerTestDatasource) SetSleeping(sleeping bool) {
+	name := "awake"
+	if sleeping {
+		name = "sleep"
+	}
+	d.events = append(d.events, displayEvent{name, time.Now().UTC()})
+}
+
+func TestDatasourcePowerStartsSleepingAndWakesBeforeDisplay(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		start := time.Now().UTC()
+		hours := testOffHours(t, "UTC", config.WeeklyWindowConfig{Start: start.Format("15:04"), End: start.Add(10 * time.Minute).Format("15:04")})
+		d := &powerTestDatasource{}
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		StartDatasourcePower(ctx, hours, map[string]types.Datasource{"test": d})
+		time.Sleep(6 * time.Minute)
+		synctest.Wait()
+		want := []displayEvent{{"sleep", start}, {"awake", start.Add(5 * time.Minute)}}
+		if !slices.Equal(d.events, want) {
 			t.Fatalf("got %v, want %v", d.events, want)
 		}
 	})

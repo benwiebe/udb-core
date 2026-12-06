@@ -279,6 +279,10 @@ type Datasource interface {
 - **`Start(ctx)`** — called once at startup before any board is initialized. Launch your background fetch goroutine here. Use `ctx` for cancellation — when the app shuts down (SIGINT/SIGTERM), the context is cancelled and your goroutine should exit. Return a non-nil error to signal that the datasource cannot start; it will be removed from the map and not wired to any board.
 - **`DataChanged()`** — return a channel that your datasource sends to whenever new data arrives and an immediate re-render is warranted. The scheduler selects on this channel alongside the frame timer, so a signal causes the board to re-render without waiting for the next tick. Return `nil` if you don't need push notifications — a nil channel blocks forever in a `select`, which is the correct no-op.
 
+### Optional sleep-aware datasources
+
+Implement `types.SleepAwareDatasource` with `SetSleeping(bool)` to reduce background work during scheduled off-hours. The method must be prompt, concurrency-safe and idempotent and can be called before `Start`. When sleeping, poll less frequently and reduce push activity where appropriate. When set back to awake, refresh promptly while respecting server rate limits. Core wakes datasources five minutes before the display wakes; the datasource context and cached data remain in place. Datasources without this interface continue their usual activity.
+
 ### Optional scheduling facts
 
 Implement `types.SchedulingDatasource` to expose facts for
