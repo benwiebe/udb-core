@@ -1,6 +1,6 @@
 # Plugin imports
 
-The default `plugin_imports.go` contains only the blank imports for `github.com/benwiebe/udb-plugin-samples` and `github.com/benwiebe/udb-plugin-temporal`.
+Keep the default plugin set lightweight: `plugin_imports.go` contains only the blank imports for `github.com/benwiebe/udb-plugin-samples` and `github.com/benwiebe/udb-plugin-temporal` as a starting point. Users can add other plugins to their own builds. Do not commit additional default plugin imports, such as the hockey plugin, without explicit user approval for those specific additions.
 
 Temporary local edits to `plugin_imports.go` are allowed for testing. Before committing, check the staged diff and exclude this file unless the user has explicitly approved committing those specific changes.
 
@@ -13,3 +13,17 @@ Use `make build` without `PLUGINS` for ordinary builds. Setting `PLUGINS` regene
 # Configuration and plugin contracts
 
 When changing a JSON config field or public plugin interface, update the affected examples and docs in the same change. Check config fields against the JSON tags in `internal/config` and plugin contracts against the version of `udb-plugin-library` pinned in `go.mod`.
+
+# Project guidance
+
+Preserve existing uncommitted changes and local configuration. `config.json` and `go.work` are local, ignored files; sibling plugin repositories may also contain independent work.
+
+Run tests appropriate to the change, starting with affected packages. Use `make test` for the full suite. On Linux, that target runs the LED matrix library setup; hardware-specific builds require the native C library.
+
+For scheduler changes, cover relevant timing boundaries, cancellation, and display or datasource lifecycle behavior. Prefer controllable clocks or synchronization where practical over long sleeps in tests. The HTTP and stub displays allow local preview without a physical panel; report hardware-specific behavior that could not be verified.
+
+The main code lives in `internal/config`, `internal/plugins`, `internal/scheduler`, and `internal/display`. See `docs/ARCHITECTURE.md`, `docs/PLUGIN_AUTHORING.md`, and `docs/SETUP.md` for architecture, plugin, and hardware context; verify details against the code when relevant.
+
+# Agent entry points
+
+Keep shared project instructions in this file. Junie reads the root `AGENTS.md` unless a higher-priority guidelines file or custom path is configured. Claude Code v2.1.277 and later can read it directly; `CLAUDE.md` imports it for compatibility with older versions. `.github/copilot-instructions.md` tells Copilot to read it for modes that do not load `AGENTS.md` directly; this pointer is not an automatic import.
