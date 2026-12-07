@@ -2,6 +2,8 @@
 
 This document covers planned post-MVP enhancements. The MVP scope is a simple round-robin display loop on a fixed display size — enough to validate the full plugin contract end-to-end and build useful real-world boards.
 
+Proposed plugin-facing interfaces and types belong in `udb-plugin-library`. Core owns runtime policy, configuration, and wiring through those contracts.
+
 ---
 
 ## udb-builder (separate repo)
@@ -296,31 +298,14 @@ Core claims pins using modern Linux GPIO character devices (`/dev/gpiochip*` via
 
 ## Alert Boards
 
-Alert boards are not part of any rotation. They are triggered by an event from a datasource and displayed immediately, interrupting whatever is currently showing. After the alert duration, normal rotation resumes.
+Core supports datasource-triggered alert boards outside the regular rotation. An alert interrupts the current visit, runs for its effective duration, and lets normal scheduling resume once the queue drains.
 
 **Use cases:**
 - NHL goal scored → red light celebration board
 - Severe weather warning → urgent alert
 - A flight of interest lands → pop-up notification
 
-**Design:**
-- Datasources signal alert events via a channel registered during `Start()`
-- The core scheduler listens on an alert channel; when an event arrives, it preempts the current board
-- Multiple simultaneous alerts are queued, not dropped
-- Alerts have an optional **expiry**: if the alert timestamp is older than a threshold (e.g. 30 seconds), the core discards it — prevents stale alerts replaying after a reconnect
-
-```json
-{
-  "alert_boards": [
-    {
-      "plugin_id": "nhl-plugin",
-      "board_id": "goal-light",
-      "duration": "8s",
-      "datasource_id": "nhl-live"
-    }
-  ]
-}
-```
+See [Configuration](CONFIGURATION.md#alert_boards) for datasource selection and duration bounds, and [Plugin Authoring](PLUGIN_AUTHORING.md#optional-alert-events) for event publishing and alert rendering. The use cases above require plugins that emit and render those events.
 
 ---
 

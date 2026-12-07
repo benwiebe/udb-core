@@ -10,6 +10,7 @@ UDB reads `config.json` from the working directory.
   "plugins":     [ ... ],
   "datasources": [ ... ],
   "boards":      [ ... ],
+  "alert_boards": [ ... ],
   "scheduling":  { ... },
   "power_management": { ... }
 }
@@ -386,6 +387,58 @@ For `static` and `animated` boards, set `durationSeconds` to control how long th
 ```
 
 ---
+
+## `alert_boards`
+
+Alert boards are optional and appear only when their datasource emits the event
+type declared by the board plugin. Each entry names the plugin's alert board
+factory and the configured datasource instance. An incompatible datasource
+produces a startup configuration error. Alert boards use their own factory
+list and never enter a playlist, the fallback rotation, or board overrides.
+
+Example for a plugin that provides a flyover alert:
+
+```json
+{
+  "datasources": [
+    {
+      "id": "local-aircraft",
+      "plugin": "flight-plugin",
+      "datasourceId": "aircraft",
+      "config": { "flyoverAlerts": { "radiusKm": 3 } }
+    }
+  ],
+  "alert_boards": [
+    {
+      "plugin": "flight-plugin",
+      "boardId": "flyover",
+      "datasource": "local-aircraft",
+      "minDurationSeconds": 10,
+      "config": { "showAltitude": true }
+    }
+  ]
+}
+```
+
+The datasource's plugin-specific `config` controls event detection. The alert
+board's `config` controls presentation. The event supplies its requested
+duration and expiry. Optional `minDurationSeconds` and `maxDurationSeconds`
+clamp the requested display time. Use positive whole seconds and keep the
+minimum at or below the maximum. For example, a five-second alert with a
+ten-second minimum is shown for ten seconds.
+
+Alerts interrupt the current visit and run in arrival order. The queue holds
+up to 32 pending events, removing expired entries before accepting a new one.
+When the queue fills with fresh events, new arrivals are rejected and logged.
+An event that matches multiple boards visits them in config order, subject to
+expiry before each visit. Once a visit begins, it uses its full effective
+duration unless off-hours or shutdown intervene.
+
+When the queue drains, UDB picks the currently applicable playlist or override
+again. If the rotation still applies, it continues at the next eligible
+entry. A different playlist starts at its first eligible entry. UDB discards
+alerts during scheduled off-hours and startup. A setup with only alert boards
+holds a blank frame between visits.
 
 ## Datasource Auto-Matching
 

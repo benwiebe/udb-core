@@ -2,6 +2,8 @@
 
 A UDB plugin is a normal Go package that provides boards, datasources, or both. It is compiled directly into the UDB binary — there are no `.so` files, no special build modes, and no Linux requirement for development.
 
+A plugin imports `udb-plugin-library` for its UDB interfaces, registry, and helpers. Keep `udb-core` out of the plugin's imports and module dependencies. Use Core separately to run an integration preview.
+
 ## Prerequisites
 
 - Go 1.21 or later
@@ -69,7 +71,7 @@ func (p *MyPlugin) GetDatasourceMap() map[string]types.DatasourceFactory {
 }
 ```
 
-A plugin that provides both implements both interfaces — there is no separate combined interface to declare.
+A plugin that implements both factory methods satisfies `UdbCombinedPlugin`.
 
 ## Implementing a Board
 
@@ -276,7 +278,7 @@ type Datasource interface {
 - **`GetType()`** — uniquely identifies what data this datasource provides. Must match the `GetDatasourceType()` of any board that uses it. See [Type String Convention](#type-string-convention).
 - **`Init(config)`** — called once after construction so the datasource can parse its JSON config. Validate config here and set up immutable state such as URLs, credentials, refresh intervals, or backend selection. Return a non-nil error to decline the datasource instance; it will be dropped before startup.
 - **`GetData()`** — returns the current cached data as `any`. Must be non-blocking. Never do network I/O here.
-- **`Start(ctx)`** — called once at startup before any board is initialized. Launch your background fetch goroutine here. Use `ctx` for cancellation — when the app shuts down (SIGINT/SIGTERM), the context is cancelled and your goroutine should exit. Return a non-nil error to signal that the datasource cannot start; it will be removed from the map and not wired to any board.
+- **`Start(ctx)`** — called once at startup before regular boards are initialized. Launch your background fetch goroutine here. Use `ctx` for cancellation — when the app shuts down (SIGINT/SIGTERM), the context is cancelled and your goroutine should exit. Return a non-nil error to signal that the datasource cannot start; it will be removed from the map and its board connections will be unavailable.
 - **`DataChanged()`** — return a channel that your datasource sends to whenever new data arrives and an immediate re-render is warranted. The scheduler selects on this channel alongside the frame timer, so a signal causes the board to re-render without waiting for the next tick. Return `nil` if you don't need push notifications — a nil channel blocks forever in a `select`, which is the correct no-op.
 
 ### Optional sleep-aware datasources
@@ -297,6 +299,46 @@ cached observations. Each value is a bool, enum string, or finite `float64` with
 a `ValidUntil` deadline derived from the evidence that supports it. Omit unknown
 values. Keep this method prompt and safe to call alongside board rendering.
 `DataChanged()` continues to signal redraws.
+
+### Optional alert events
+
+Use the `types` package in `github.com/benwiebe/udb-plugin-library` for the
+alert contracts. Implement `types.AlertDatasource` on your regular
+datasource. In `AlertTypes()`, declare
+the stable, namespaced event types the initialized datasource can emit. Core
+calls `SetAlertPublisher` before `Start` for sources with configured alert
+boards. Handle an unset publisher when the datasource runs without alerts.
+The publisher returns whether Core queued the event and can be called safely
+from concurrent datasource goroutines.
+
+Publish a `types.AlertEvent` with its type, occurrence timestamp, expiry
+deadline, positive requested duration, and optional JSON payload. Use the
+original occurrence time after a reconnect. Build the payload from the data
+for that event and keep its bytes stable until publishing returns. Configure
+detection criteria, such as a flyover radius, on the datasource.
+
+### Implementing an alert board
+
+Implement `udb_plugin_library.UdbAlertBoardPlugin` with `GetAlertBoardMap()`
+to expose alert board factories. Each `types.AlertBoard` declares the type it consumes through
+`AlertType()`. Its `Init` receives presentation config and display
+dimensions. Its `PrepareAlert` receives one event snapshot per visit. Decode
+and validate the payload there and return a `types.AlertRenderer` that uses that snapshot.
+Return an error if the payload cannot be rendered.
+
+The renderer receives `types.RenderContext` and returns a
+`types.AnimationFrame` with an image and a positive duration. Use
+`render.StillAlert(detailsImage)` from the plugin library's `render` package
+to hold a static image. To play an intro once and then show details, use:
+
+```go
+return render.IntroThenDetails(introFrames, render.StillAlert(detailsImage), 4*time.Second), nil
+```
+
+Use a single frame for a timed still intro. Pass a renderer function in place
+of `render.StillAlert` for dynamic details. The helper reserves the requested
+details time by shortening the intro when needed and provides the details
+renderer with phase-relative `Elapsed` and `SlotDuration`.
 
 ### Datasource with Background Refresh
 

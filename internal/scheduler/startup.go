@@ -18,17 +18,23 @@ const (
 	startupFailureDuration = 3 * time.Second
 )
 
+// StartupRotation contains the initialized boards and schedules for display handoff.
+type StartupRotation struct {
+	Boards    []plugins.BoardEntry
+	Playlists *PlaylistSchedule
+	Overrides *BoardOverrideSchedule
+	Alerts    *AlertQueue
+}
+
 type startupResult struct {
-	boards    []plugins.BoardEntry
-	playlists *PlaylistSchedule
-	overrides *BoardOverrideSchedule
-	err       error
+	StartupRotation
+	err error
 }
 
 // RunWithSplash holds the splash during initialization, then runs the board rotation
 // on the same display. Initialization starts after the first splash render, or
 // immediately during off-hours. A fatal startup error ends the display loop.
-func RunWithSplash(ctx context.Context, d display.ScheduledDisplay, schedule *PowerSchedule, splash func(warning, hadError bool) image.Image, updates <-chan struct{}, initialize func(plugins.StartupErrorReporter) ([]plugins.BoardEntry, *PlaylistSchedule, *BoardOverrideSchedule, error)) error {
+func RunWithSplash(ctx context.Context, d display.ScheduledDisplay, schedule *PowerSchedule, splash func(warning, hadError bool) image.Image, updates <-chan struct{}, initialize func(plugins.StartupErrorReporter) (StartupRotation, error)) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
@@ -66,10 +72,11 @@ func RunWithSplash(ctx context.Context, d display.ScheduledDisplay, schedule *Po
 				r.holdFrame(active, nil, nil, draw)
 				return
 			}
-			if result.playlists != nil && result.playlists.conditional {
+			if result.Alerts != nil || (result.Playlists != nil && result.Playlists.conditional) {
 				r.blank = image.NewGray(splashFrame(false).Bounds())
 			}
-			r.run(active, result.boards, result.playlists, schedule, result.overrides)
+			r.alerts = result.Alerts
+			r.run(active, result.Boards, result.Playlists, schedule, result.Overrides)
 		})
 	}()
 
@@ -77,7 +84,7 @@ func RunWithSplash(ctx context.Context, d display.ScheduledDisplay, schedule *Po
 	select {
 	case <-start:
 		if ctx.Err() == nil {
-			result.boards, result.playlists, result.overrides, result.err = initialize(func() {
+			result.StartupRotation, result.err = initialize(func() {
 				hadError.Store(true)
 				select {
 				case warnings <- struct{}{}:
@@ -91,7 +98,7 @@ func RunWithSplash(ctx context.Context, d display.ScheduledDisplay, schedule *Po
 		<-done
 		return nil
 	}
-	if result.err == nil && len(result.boards) == 0 {
+	if result.err == nil && len(result.Boards) == 0 && result.Alerts == nil {
 		result.err = errors.New("no boards to display")
 	}
 	if result.err != nil {

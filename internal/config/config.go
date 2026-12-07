@@ -6,6 +6,7 @@ type RootConfig struct {
 	Plugins         PluginsConfig         `json:"plugins"`
 	Datasources     DatasourcesConfig     `json:"datasources"`
 	Boards          BoardsConfig          `json:"boards"`
+	AlertBoards     []AlertBoardConfig    `json:"alert_boards,omitempty"`
 	Scheduling      SchedulingConfig      `json:"scheduling"`
 	PowerManagement PowerManagementConfig `json:"power_management"`
 }

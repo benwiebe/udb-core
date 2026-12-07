@@ -42,7 +42,7 @@ func (r *boardRotation) stopBrightnessTimer() {
 }
 
 func (r *boardRotation) run(ctx context.Context, boards []plugins.BoardEntry, playlists *PlaylistSchedule, schedule *PowerSchedule, overrides *BoardOverrideSchedule) {
-	if overrides != nil || (playlists != nil && playlists.conditional) {
+	if r.alerts != nil || overrides != nil || (playlists != nil && playlists.conditional) {
 		r.runWithConditions(ctx, boards, playlists, schedule, overrides)
 		return
 	}
@@ -132,6 +132,8 @@ type boardRotation struct {
 	brightnessChecks <-chan time.Time
 	brightnessLevel  int
 	selectionChecks  <-chan time.Time
+	alerts           *AlertQueue
+	alertChecks      <-chan struct{}
 	checkVisit       func() bool
 }
 
@@ -202,24 +204,26 @@ func (r *boardRotation) runBoard(ctx context.Context, entry plugins.BoardEntry) 
 		if entry.Datasource != nil {
 			changed = entry.Datasource.DataChanged()
 		}
-		started := time.Now()
-		deadline := started.Add(duration)
-		for now := started; ctx.Err() == nil && (duration == 0 || now.Before(deadline)); now = time.Now() {
-			frame := dynBoard.Render(types.RenderContext{
-				Now:          now,
-				Elapsed:      now.Sub(started),
-				SlotDuration: duration,
-			})
-			r.render(ctx, frame.Img, boardID)
-			// Frame duration is measured from the render time, so slow renders don't drift.
-			sleep := time.Until(now.Add(frame.Duration))
-			if duration > 0 {
-				if remaining := time.Until(deadline); remaining < sleep {
-					sleep = remaining
-				}
-			}
-			r.waitForFrame(ctx, sleep, changed, frame.Img, boardID)
+		r.runDynamic(ctx, boardID, duration, changed, dynBoard.Render)
+	}
+}
+
+func (r *boardRotation) runDynamic(ctx context.Context, boardID string, duration time.Duration, changed <-chan struct{}, render func(types.RenderContext) types.AnimationFrame) {
+	started := time.Now()
+	deadline := started.Add(duration)
+	for now := started; ctx.Err() == nil && (duration == 0 || now.Before(deadline)); now = time.Now() {
+		frame := render(types.RenderContext{
+			Now:          now,
+			Elapsed:      now.Sub(started),
+			SlotDuration: duration,
+		})
+		r.render(ctx, frame.Img, boardID)
+		// Frame duration is measured from the render time, so slow renders don't drift.
+		sleep := time.Until(now.Add(frame.Duration))
+		if duration > 0 {
+			sleep = min(sleep, time.Until(deadline))
 		}
+		r.waitForFrame(ctx, sleep, changed, frame.Img, boardID)
 	}
 }
 
@@ -256,6 +260,10 @@ func (r *boardRotation) holdFrame(ctx context.Context, deadline <-chan time.Time
 			return
 		case <-changed:
 			return
+		case <-r.alertChecks:
+			if r.checkVisit != nil && !r.checkVisit() {
+				return
+			}
 		case <-r.selectionChecks:
 			if r.checkVisit != nil && !r.checkVisit() {
 				return

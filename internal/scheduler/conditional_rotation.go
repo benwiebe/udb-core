@@ -16,18 +16,27 @@ func (r *boardRotation) runWithConditions(ctx context.Context, boards []plugins.
 	var sources []types.SchedulingDatasource
 	if overrides != nil {
 		sources = overrides.sources
-	} else {
+	} else if playlists != nil {
 		sources = playlists.sources
 	}
 	facts := make([]datasourceFacts, len(sources))
 	overridesSelection := newOverrideSelection(overrides)
-	timer := time.NewTimer(schedulingFactsInterval)
-	defer timer.Stop()
-	r.selectionChecks = timer.C
+	var timer *time.Timer
+	if overrides != nil || playlists != nil {
+		timer = time.NewTimer(schedulingFactsInterval)
+		defer timer.Stop()
+		r.selectionChecks = timer.C
+	}
 	defer func() {
 		r.selectionChecks = nil
 		r.checkVisit = nil
 	}()
+	if r.alerts != nil {
+		r.alerts.open(ctx, power)
+		defer r.alerts.close()
+		r.alertChecks = r.alerts.ready
+		defer func() { r.alertChecks = nil }()
+	}
 
 	activePlaylist := &playlist{boards: boards}
 	var nextCheck, evaluatedAt time.Time
@@ -41,8 +50,14 @@ func (r *boardRotation) runWithConditions(ctx context.Context, boards []plugins.
 			activePlaylist = playlists.choose(now, facts)
 		}
 		evaluatedAt = now
-		nextCheck = now.Add(schedulingFactsInterval - time.Duration(now.Nanosecond()))
-		timer.Reset(time.Until(nextCheck))
+		if timer != nil {
+			delay := schedulingFactsInterval - time.Duration(now.Nanosecond())
+			if overrides == nil && !playlists.conditional {
+				delay = untilNextScheduleCheck(now.In(playlists.location))
+			}
+			nextCheck = now.Add(delay)
+			timer.Reset(time.Until(nextCheck))
+		}
 	}
 
 	var normal *playlist
@@ -53,6 +68,12 @@ func (r *boardRotation) runWithConditions(ctx context.Context, boards []plugins.
 		now := time.Now()
 		if power != nil && power.isOff(now) {
 			return
+		}
+		if r.alerts != nil && r.alerts.hasPending(now) {
+			if r.runAlerts(ctx, power) {
+				nextCheck = time.Time{}
+			}
+			continue
 		}
 		refresh(now)
 		var entry plugins.BoardEntry
@@ -83,6 +104,10 @@ func (r *boardRotation) runWithConditions(ctx context.Context, boards []plugins.
 		r.checkVisit = func() bool {
 			now := time.Now()
 			if power != nil && power.isOff(now) {
+				cancel()
+				return false
+			}
+			if r.alerts != nil && r.alerts.hasPending(now) {
 				cancel()
 				return false
 			}

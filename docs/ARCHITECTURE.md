@@ -38,6 +38,8 @@ ConfigLoader ──► RootConfig
 
 UDB uses a **statically-linked plugin model**. Plugins are normal Go packages compiled into the binary at build time. There are no `.so` files, no runtime dynamic loading, and no ABI compatibility requirements.
 
+Core and plugins both depend on `udb-plugin-library`. The library owns the registry, interfaces, optional capabilities, and shared rendering helpers. Plugins and the library must never depend on Core. Core links concrete plugins through the blank imports in `plugin_imports.go`.
+
 #### How plugins register
 
 Plugins call `udb_plugin_library.Register()` from their `init()` function:
@@ -49,12 +51,12 @@ func init() {
 }
 ```
 
-The binary includes plugins via blank imports in `plugin_imports.go`:
+The default binary includes Samples and Temporal via blank imports in `plugin_imports.go`:
 
 ```go
 import (
-    _ "github.com/benwiebe/udb-plugin-nhl"
-    _ "github.com/benwiebe/udb-plugin-weather"
+    _ "github.com/benwiebe/udb-plugin-samples"
+    _ "github.com/benwiebe/udb-plugin-temporal"
 )
 ```
 
@@ -62,7 +64,7 @@ A blank import triggers the package's `init()`, which calls `Register()`. By the
 
 #### How the core loads them
 
-`LoadPlugins()` in `internal/plugins/pluginloader.go` calls `udb_plugin_library.Registered()` to get all registered plugins. It then matches each plugin against the `plugins` config block by `GetId()`, calls `Configure()` with the matching config (or `nil` for plugins that need none), and builds the `PluginData` map used by the rest of startup.
+`udb.go` calls `udb_plugin_library.Registered()` and passes the registered plugins to `LoadPlugins()`. The loader matches each plugin against the `plugins` config block by `GetId()`, calls `Configure()` with the matching config (or `nil` for plugins that need none), and builds the `PluginData` map used by the rest of startup.
 
 The `plugins` config block exists solely for per-plugin credentials and settings (API keys, etc.). Plugins that need no configuration can be omitted from it entirely — they are still available as long as they are imported in `plugin_imports.go`.
 
@@ -132,7 +134,7 @@ Implementations are registered at init time via build tags and a registry map, s
 
 Plugins are the extension point. The full interface contract is defined in `udb-plugin-library`. See [PLUGIN_AUTHORING.md](PLUGIN_AUTHORING.md) for a guide to writing one.
 
-The key invariant: **boards and datasources are matched by type string**. A board declares what datasource type it needs via `GetDatasourceType()`; a datasource declares what it provides via `GetType()`. The convention for these strings is `"author/plugin-name/type-name"` — namespacing prevents collisions between plugins from different authors.
+Regular boards use namespaced type strings of the form `"author/plugin-name/type-name"` for datasource auto-matching. A board declares the type it needs via `GetDatasourceType()`, and a datasource declares the type it provides via `GetType()`. Boards that depend on data should validate the datasource passed to `Init()`, since an explicit config binding is passed directly. Alert boards declare an event type, and Core checks it against the selected datasource's advertised types during startup.
 
 ## Data Flow at Runtime
 
@@ -183,7 +185,7 @@ Datasources are responsible for their own background fetch loop, started in `Sta
 
 ## Design Decisions
 
-**Go generics (`[T any]`)** — used throughout the plugin library to keep board/datasource pairs type-safe without requiring plugins to use `interface{}` or reflection. The actual data type `T` only needs to match between a paired board and datasource; the core treats everything as `any`.
+**Plugin-owned data.** A regular datasource exposes its cached value through `GetData() any` in the library contract. Boards interpret that value using their own data types. Core calls the library interfaces for runtime wiring and scheduling.
 
 **Static linking over dynamic `.so` loading** — Go's `plugin` package requires plugins to be compiled with the exact same Go version and toolchain as the host binary, is Linux-only, and provides no real isolation. Since builds were already coupled in practice, we lean into that: everything is one build. ABI mismatch, toolchain pinning, and cross-compilation complexity all disappear. The tradeoff is that adding a new plugin requires a rebuild, which udb-builder handles transparently.
 
@@ -191,6 +193,6 @@ Datasources are responsible for their own background fetch loop, started in `Sta
 
 **`go.work` workspace** — `udb-core`, `udb-plugin-library`, and plugins under active development are linked via a Go workspace, avoiding the need to push and tag releases during development. Production builds (via udb-builder) use tagged releases via `go get`.
 
-**Alert expiry** — when the scheduler adds alert board support, alert events must carry a timestamp. A datasource reconnecting after a drop should not re-fire stale events; the core discards any alert older than a configurable threshold before displaying it.
+**Alert scheduling.** The plugin library defines alert board factories, datasource event contracts, and rendering helpers. Alert boards consume snapshots from compatible datasource events. Core registers optional publishers before datasource startup and only accepts events once the display hands off from startup to scheduling. Events carry a plugin-defined expiry and duration. The scheduler serializes alerts with regular rendering, then re-evaluates playlist windows and override facts before resuming. Scheduled off-hours cancel the active visit and clear queued events.
 
 **Data-driven scheduling.** Datasources can opt in to a catalog of named scheduling facts and a cached snapshot with per-field expiry. UDB validates conditions against that catalog and reads each referenced datasource once per evaluation while awake. Playlist conditions determine eligibility alongside weekly windows, and entry conditions filter the chosen rotation. Board overrides can take precedence over the rotation. Dynamic rendering can still respond to `DataChanged()` independently.

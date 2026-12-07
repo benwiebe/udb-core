@@ -1,3 +1,11 @@
+# Core and plugin boundary
+
+`udb-plugin-library` owns the public API shared by Core and plugins. Define all plugin-facing interfaces, optional capabilities, factory signatures, events, callbacks, and reusable rendering helpers there. Core owns runtime wiring, configuration, scheduling, and display policy. Keep importable Core implementation packages under `internal/`.
+
+Plugins must never import or depend on `udb-core`, directly or transitively. The plugin library must also be independent of Core. Core links concrete plugins only through blank imports in `plugin_imports.go` and uses their library interfaces at runtime.
+
+For a contract change, implement it in the sibling plugin library and use `go.work` for coordinated development. Verify that a standalone plugin module can use the contract with only the library as its UDB dependency. Land the Core change with a published library version that contains the contract, pin that version in `go.mod`, and verify it with `GOWORK=off make test`.
+
 # Plugin imports
 
 Keep the default plugin set lightweight: `plugin_imports.go` contains only the blank imports for `github.com/benwiebe/udb-plugin-samples` and `github.com/benwiebe/udb-plugin-temporal` as a starting point. Users can add other plugins to their own builds. Do not commit additional default plugin imports, such as the hockey plugin, without explicit user approval for those specific additions.

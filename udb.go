@@ -56,7 +56,7 @@ func run() int {
 	defer displayInstance.CloseDisplay()
 
 	registered := udblibrary.Registered()
-	total := len(registered) + len(appConfig.Datasources) + len(appConfig.Boards)
+	total := len(registered) + len(appConfig.Datasources) + len(appConfig.Boards) + len(appConfig.AlertBoards)
 	var completed atomic.Int64
 	updates := make(chan struct{}, 1)
 	done := func() {
@@ -70,7 +70,7 @@ func run() int {
 	splash := func(warning, hadError bool) image.Image {
 		return display.StartupProgressSplash(appConfig.Display.Width, appConfig.Display.Height, int(completed.Load()), total, warning, hadError)
 	}
-	err = scheduler.RunWithSplash(ctx, displayInstance, powerSchedule, splash, updates, func(report plugins.StartupErrorReporter) ([]plugins.BoardEntry, *scheduler.PlaylistSchedule, *scheduler.BoardOverrideSchedule, error) {
+	err = scheduler.RunWithSplash(ctx, displayInstance, powerSchedule, splash, updates, func(report plugins.StartupErrorReporter) (scheduler.StartupRotation, error) {
 		return initializeRotation(ctx, appConfig, registered, powerSchedule, report, done)
 	})
 	if err != nil {
@@ -79,19 +79,24 @@ func run() int {
 	return 0
 }
 
-func initializeRotation(ctx context.Context, appConfig *config.RootConfig, registered plugins.PluginList, powerSchedule *scheduler.PowerSchedule, report plugins.StartupErrorReporter, done plugins.StartupItemDone) ([]plugins.BoardEntry, *scheduler.PlaylistSchedule, *scheduler.BoardOverrideSchedule, error) {
+func initializeRotation(ctx context.Context, appConfig *config.RootConfig, registered plugins.PluginList, powerSchedule *scheduler.PowerSchedule, report plugins.StartupErrorReporter, done plugins.StartupItemDone) (scheduler.StartupRotation, error) {
 	pluginData := plugins.LoadPlugins(registered, appConfig.Plugins, report, done)
 	slog.Info("plugins loaded")
-
-	loadedDatasources := plugins.LoadDatasources(pluginData, appConfig.Datasources, report, done)
-	scheduler.StartDatasourcePower(ctx, powerSchedule, loadedDatasources)
-	datasourceMap := plugins.StartDatasources(ctx, loadedDatasources, report, done)
-	slog.Info("datasources started")
 
 	dims := types.BoardDimensions{
 		Width:  appConfig.Display.Width,
 		Height: appConfig.Display.Height,
 	}
+	loadedDatasources := plugins.LoadDatasources(pluginData, appConfig.Datasources, report, done)
+	alertBoards, err := plugins.LoadAlertBoards(pluginData, appConfig.AlertBoards, loadedDatasources, dims, done)
+	if err != nil {
+		return scheduler.StartupRotation{}, err
+	}
+	alertQueue := scheduler.NewAlertQueue(alertBoards, loadedDatasources)
+	scheduler.StartDatasourcePower(ctx, powerSchedule, loadedDatasources)
+	datasourceMap := plugins.StartDatasources(ctx, loadedDatasources, report, done)
+	alertQueue = alertQueue.KeepStarted(datasourceMap)
+	slog.Info("datasources started")
 
 	boards := plugins.LoadBoards(pluginData, appConfig.Boards, report, done)
 	plugins.WireDatasources(boards, datasourceMap, report)
@@ -99,7 +104,12 @@ func initializeRotation(ctx context.Context, appConfig *config.RootConfig, regis
 	playlists, overrides, err := scheduler.NewSchedules(appConfig.Scheduling, appConfig.Boards,
 		initializedBoards, appConfig.Datasources, loadedDatasources, datasourceMap)
 	if err != nil {
-		return nil, nil, nil, err
+		return scheduler.StartupRotation{}, err
 	}
-	return initializedBoards, playlists, overrides, nil
+	return scheduler.StartupRotation{
+		Boards:    initializedBoards,
+		Playlists: playlists,
+		Overrides: overrides,
+		Alerts:    alertQueue,
+	}, nil
 }
