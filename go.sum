@@ -4,8 +4,8 @@ github.com/BurntSushi/xgb v0.0.0-20160522181843-27f122750802/go.mod h1:IVnqGOEym
 github.com/BurntSushi/xgb v0.0.0-20210121224620-deaf085860bc/go.mod h1:IVnqGOEym/WlBOVXweHU+Q+/VP0lqqI8lqeDx9IjBqo=
 github.com/benwiebe/udb-plugin-library v0.15.0 h1:Cp1P5asJih0haYRgsJCHS8L1GX73ecipZVmQ9xB+N/s=
 github.com/benwiebe/udb-plugin-library v0.15.0/go.mod h1:yUaJZELm0pU63M4wT/8DZKwG45ZNJO8DLPw+0MMM+/U=
-github.com/benwiebe/udb-plugin-samples v0.6.2 h1:mJPYfLvPzoMjKNY+yQWra+ORurUfCUGbGQSObzO5gC0=
-github.com/benwiebe/udb-plugin-samples v0.6.2/go.mod h1:392clDEhiNfQKRYOGUvT2bcVmJu/eOUGrBvqu4X20as=
+github.com/benwiebe/udb-plugin-samples v0.7.0 h1:NAlWlUaSGrHAbL7XrAuo0urggxKsM6ccSNUApP1QgGk=
+github.com/benwiebe/udb-plugin-samples v0.7.0/go.mod h1:mMkJevuO8l3gKdbjWMS1UYhn3Oin0NrxU97SgAy/SM4=
 github.com/benwiebe/udb-plugin-temporal v1.5.0 h1:W6moX5uHwF2QHjVs6jqNGcIfkGTno29VR2Orp3fiJBY=
 github.com/benwiebe/udb-plugin-temporal v1.5.0/go.mod h1:fmpouS1jABKtqC34VJdRKX6HWzrBXUB1s87HcXvEAsw=
 github.com/creack/pty v1.1.9/go.mod h1:oKZEueFk5CKHvIhNR5MUki03XCEU+Q6VDXinZuGJ33E=
