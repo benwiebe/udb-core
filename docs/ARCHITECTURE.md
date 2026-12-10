@@ -64,9 +64,9 @@ A blank import triggers the package's `init()`, which calls `Register()`. By the
 
 #### How the core loads them
 
-`udb.go` calls `udb_plugin_library.Registered()` and passes the registered plugins to `LoadPlugins()`. The loader matches each plugin against the `plugins` config block by `GetId()`, calls `Configure()` with the matching config (or `nil` for plugins that need none), and builds the `PluginData` map used by the rest of startup.
+Core selects the registered plugins named by `plugin` fields in `datasources`, `boards`, or `alert_boards` and passes them to `LoadPlugins()`. The loader calls `Configure()` once for each selected plugin with the settings matched by `GetId()`, or with `nil` if no settings are supplied. It builds the `PluginData` map before Core creates datasource, board, or alert board instances.
 
-The `plugins` config block exists solely for per-plugin credentials and settings (API keys, etc.). Plugins that need no configuration can be omitted from it entirely — they are still available as long as they are imported in `plugin_imports.go`.
+The `plugins` config block supplies credentials and settings. A referenced plugin without settings can omit its entry. Core skips `Configure()` for unreferenced plugins even if they have a settings entry.
 
 #### Distribution and custom builds
 
@@ -148,7 +148,10 @@ init() functions run (triggered by blank imports in plugin_imports.go)
 load config and open display → show core startup splash during active hours
     │
     ▼
-LoadPlugins() iterates Registered(), calls Configure() on each
+select plugins referenced by configured datasources, boards, and alert boards
+    │
+    ▼
+LoadPlugins() calls Configure() on each selected plugin
     │
     ▼
 datasource.Start(ctx)          ← datasource launches its background fetch goroutine here;
@@ -177,7 +180,7 @@ display.Render(img)
 LED panel / browser / log
 ```
 
-The scheduler shows startup progress at the current brightness until it can hand off to the first board. The count advances once per registered plugin, configured datasource, and configured board, including items that fail or are skipped. The display stays blank during scheduled off-hours while initialization continues. On HUB75, the native driver drops privileges before plugin configuration and datasource and board initialization.
+The scheduler shows startup progress at the current brightness until it can hand off to the first board. The total includes one item per selected registered plugin and one per configured datasource, board, or alert board. Several components can share a plugin and its single progress item. The count advances as Core processes each item, including failures and skips. The display stays blank during scheduled off-hours while initialization continues. On HUB75, the native driver drops privileges before plugin configuration and datasource and board initialization.
 
 Recoverable startup errors turn the progress bar yellow and replace **LOADING** with **ERROR** for two seconds. The count continues advancing and the bar stays yellow until the first board takes over. A fatal startup error such as an invalid playlist or no usable boards displays a red **ERROR / STOPPING** notice and exits with a failure status after three seconds. Startup errors detected before the display opens are reported in the logs.
 

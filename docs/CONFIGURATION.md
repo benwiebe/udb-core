@@ -311,11 +311,11 @@ overtime or a home power play:
 
 ## `plugins`
 
-Optional settings for plugins compiled into UDB. The default build includes Samples and Temporal. Both can omit their top-level `plugins` entries. Refer to compiled plugins by ID in `boards` and `datasources`.
+Optional settings for plugins compiled into UDB. Use the `plugin` field in `datasources`, `boards`, or `alert_boards` to reference a plugin by ID. UDB calls `Configure()` only for plugins referenced by those entries. An entry in `plugins` supplies settings when the plugin is referenced. The default build includes Samples and Temporal, which can both omit their `plugins` settings entries.
 
 | Field | Type | Required | Description |
 |-------|------|----------|-------------|
-| `id` | string | Yes | Unique identifier for this plugin. Used to reference the plugin from boards and datasources. Must match `GetId()` in the plugin. |
+| `id` | string | Yes | Unique plugin identifier used by datasources, boards, and alert boards. Must match `GetId()` in the plugin. |
 | `config` | object | No | Plugin-specific settings passed to `Configure()` at startup. |
 
 ---

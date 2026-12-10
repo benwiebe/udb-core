@@ -55,8 +55,7 @@ func run() int {
 	}
 	defer displayInstance.CloseDisplay()
 
-	registered := udblibrary.Registered()
-	total := len(registered) + len(appConfig.Datasources) + len(appConfig.Boards) + len(appConfig.AlertBoards)
+	selected, total := plugins.StartupItems(udblibrary.Registered(), appConfig)
 	var completed atomic.Int64
 	updates := make(chan struct{}, 1)
 	done := func() {
@@ -71,7 +70,7 @@ func run() int {
 		return display.StartupProgressSplash(appConfig.Display.Width, appConfig.Display.Height, int(completed.Load()), total, warning, hadError)
 	}
 	err = scheduler.RunWithSplash(ctx, displayInstance, powerSchedule, splash, updates, func(report plugins.StartupErrorReporter) (scheduler.StartupRotation, error) {
-		return initializeRotation(ctx, appConfig, registered, powerSchedule, report, done)
+		return initializeRotation(ctx, appConfig, selected, powerSchedule, report, done)
 	})
 	if err != nil {
 		return 1
@@ -79,8 +78,8 @@ func run() int {
 	return 0
 }
 
-func initializeRotation(ctx context.Context, appConfig *config.RootConfig, registered plugins.PluginList, powerSchedule *scheduler.PowerSchedule, report plugins.StartupErrorReporter, done plugins.StartupItemDone) (scheduler.StartupRotation, error) {
-	pluginData := plugins.LoadPlugins(registered, appConfig.Plugins, report, done)
+func initializeRotation(ctx context.Context, appConfig *config.RootConfig, selected plugins.PluginList, powerSchedule *scheduler.PowerSchedule, report plugins.StartupErrorReporter, done plugins.StartupItemDone) (scheduler.StartupRotation, error) {
+	pluginData := plugins.LoadPlugins(selected, appConfig.Plugins, report, done)
 	slog.Info("plugins loaded")
 
 	dims := types.BoardDimensions{

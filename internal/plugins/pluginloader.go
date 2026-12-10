@@ -33,21 +33,42 @@ type PluginData struct {
 	ById PluginMap
 }
 
-// LoadPlugins wires registered plugins to their config blocks. All plugins that
-// called Register() from their init() are available; the plugins config block
-// provides credentials and settings for those that need it. Plugins with no
-// config entry receive a nil PluginConfig, which is safe for plugins that need
-// no configuration.
-func LoadPlugins(registered PluginList, pluginsConfig config.PluginsConfig, report StartupErrorReporter, done StartupItemDone) PluginData {
+// StartupItems returns the registered plugins referenced by configured components
+// and the total number of plugin and component entries to process at startup.
+func StartupItems(registered PluginList, cfg *config.RootConfig) (PluginList, int) {
+	ids := make(map[string]struct{})
+	for _, ds := range cfg.Datasources {
+		ids[ds.Plugin] = struct{}{}
+	}
+	for _, board := range cfg.Boards {
+		ids[board.Plugin] = struct{}{}
+	}
+	for _, board := range cfg.AlertBoards {
+		ids[board.Plugin] = struct{}{}
+	}
+
+	var selected PluginList
+	for _, plugin := range registered {
+		if _, referenced := ids[plugin.GetId()]; referenced {
+			selected = append(selected, plugin)
+		}
+	}
+	total := len(selected) + len(cfg.Datasources) + len(cfg.Boards) + len(cfg.AlertBoards)
+	return selected, total
+}
+
+// LoadPlugins configures selected plugins. Plugins without a matching settings
+// entry receive a nil PluginConfig.
+func LoadPlugins(selected PluginList, pluginsConfig config.PluginsConfig, report StartupErrorReporter, done StartupItemDone) PluginData {
 	configByID := make(map[string]config.PluginConfig, len(pluginsConfig))
 	for _, pc := range pluginsConfig {
 		configByID[pc.ID] = pc
 	}
 
-	pluginList := make(PluginList, 0, len(registered))
-	pluginMap := make(PluginMap, len(registered))
+	pluginList := make(PluginList, 0, len(selected))
+	pluginMap := make(PluginMap, len(selected))
 
-	for _, plg := range registered {
+	for _, plg := range selected {
 		id := plg.GetId()
 
 		var cfg types.PluginConfig // nil RawMessage — safe for plugins needing no config

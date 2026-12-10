@@ -49,7 +49,7 @@ func (p *MyPlugin) GetName() string                        { return "My Plugin" 
 func (p *MyPlugin) Configure(cfg types.PluginConfig) error { return nil }
 ```
 
-`GetId()` must match the `id` field in the user's `config.json` plugin entry (if the plugin needs configuration). If it needs no configuration, no `config.json` entry is required at all.
+`GetId()` must match the `plugin` field of each datasource, board, or alert board that uses the plugin and the `id` of any entry for the plugin in `plugins`. Core calls `Configure()` at startup only when at least one configured component references the plugin. It passes `nil` when the user omits the plugin settings.
 
 To expose boards, implement `UdbBoardPlugin`. Return a `BoardFactory` (a `func() Board`) for each board type so the core can create a fresh instance per config entry — this is what enables multiple boards of the same type with different configs:
 

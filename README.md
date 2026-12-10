@@ -26,7 +26,7 @@ Adjust the panel dimensions and GPIO mapping for your hardware, then run `sudo .
 
 UDB reads `config.json` from the working directory. The [example config](config.json.example) rotates between a rainbow and a local clock and date.
 
-The `plugins` array is only needed for plugins that require configuration (API keys, settings). Plugins with no configuration can be omitted entirely.
+UDB configures plugins referenced by entries in `datasources`, `boards`, or `alert_boards`. Use the optional `plugins` array to supply settings such as API keys for those plugins.
 
 Full configuration reference: [docs/CONFIGURATION.md](docs/CONFIGURATION.md)
 
