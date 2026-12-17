@@ -20,10 +20,9 @@ const (
 
 // StartupRotation contains the initialized boards and schedules for display handoff.
 type StartupRotation struct {
-	Boards    []plugins.BoardEntry
-	Playlists *PlaylistSchedule
-	Overrides *BoardOverrideSchedule
-	Alerts    *AlertQueue
+	Boards []plugins.BoardEntry
+	Plan   RotationPlan
+	Alerts *AlertQueue
 }
 
 type startupResult struct {
@@ -34,7 +33,7 @@ type startupResult struct {
 // RunWithSplash holds the splash during initialization, then runs the board rotation
 // on the same display. Initialization starts after the first splash render, or
 // immediately during off-hours. A fatal startup error ends the display loop.
-func RunWithSplash(ctx context.Context, d display.ScheduledDisplay, schedule *PowerSchedule, splash func(warning, hadError bool) image.Image, updates <-chan struct{}, initialize func(plugins.StartupErrorReporter) (StartupRotation, error)) error {
+func RunWithSplash(ctx context.Context, d display.ScheduledDisplay, schedule *PowerSchedule, splash func(warning, hadError bool) image.Image, updates <-chan struct{}, plans *RotationUpdates, initialize func(plugins.StartupErrorReporter) (StartupRotation, error)) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
@@ -50,7 +49,11 @@ func RunWithSplash(ctx context.Context, d display.ScheduledDisplay, schedule *Po
 	go func() {
 		defer close(done)
 		var result *startupResult
-		runDisplaySchedule(ctx, d, schedule, allowInitialization, func(active context.Context) {
+		var reload *rotationReload
+		if plans != nil {
+			reload = &rotationReload{updates: plans}
+		}
+		runDisplaySchedule(ctx, d, schedule, reload, allowInitialization, func(active context.Context) {
 			r := newBoardRotation(active, d, schedule)
 			defer r.stopBrightnessTimer()
 			if result == nil {
@@ -72,11 +75,12 @@ func RunWithSplash(ctx context.Context, d display.ScheduledDisplay, schedule *Po
 				r.holdFrame(active, nil, nil, draw)
 				return
 			}
-			if result.Alerts != nil || (result.Playlists != nil && result.Playlists.conditional) {
+			if reload != nil || result.Alerts != nil || (result.Plan.playlists != nil && result.Plan.playlists.conditional) {
 				r.blank = image.NewGray(splashFrame(false).Bounds())
 			}
 			r.alerts = result.Alerts
-			r.run(active, result.Boards, result.Playlists, schedule, result.Overrides)
+			r.reload = reload
+			r.run(active, result.Boards, result.Plan.playlists, schedule, result.Plan.overrides)
 		})
 	}()
 

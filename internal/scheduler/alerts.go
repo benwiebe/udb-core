@@ -155,11 +155,11 @@ func (r *boardRotation) runAlerts(ctx context.Context, power *PowerSchedule) boo
 	awake := func() bool {
 		return ctx.Err() == nil && (power == nil || !power.isOff(time.Now()))
 	}
-	// Playlist and override checks are suspended until the queued alerts finish.
-	selectionChecks, alertChecks := r.selectionChecks, r.alertChecks
-	r.selectionChecks, r.alertChecks, r.checkVisit = nil, nil, awake
+	// Selection checks are suspended while an alert owns the display.
+	selectionChecks, alertChecks, reloadChecks := r.selectionChecks, r.alertChecks, r.reloadChecks
+	r.selectionChecks, r.alertChecks, r.reloadChecks, r.checkVisit = nil, nil, nil, awake
 	defer func() {
-		r.selectionChecks, r.alertChecks, r.checkVisit = selectionChecks, alertChecks, nil
+		r.selectionChecks, r.alertChecks, r.reloadChecks, r.checkVisit = selectionChecks, alertChecks, reloadChecks, nil
 	}()
 	shown := false
 	for queued, ok := r.alerts.next(); ok; queued, ok = r.alerts.next() {
@@ -192,6 +192,9 @@ func (r *boardRotation) runAlerts(ctx context.Context, power *PowerSchedule) boo
 			})
 			cancel()
 			shown = true
+		}
+		if r.reload.pending() {
+			break
 		}
 	}
 	return shown

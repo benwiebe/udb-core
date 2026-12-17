@@ -356,10 +356,10 @@ func TestConditionalFallbackBlanksAndSharesFactsWithOverrides(t *testing.T) {
 		defer cancel()
 		done := make(chan error, 1)
 		go func() {
-			done <- RunWithSplash(ctx, display, nil, func(bool, bool) image.Image { return splash }, nil,
+			done <- RunWithSplash(ctx, display, nil, func(bool, bool) image.Image { return splash }, nil, nil,
 				func(plugins.StartupErrorReporter) (StartupRotation, error) {
 					playlists, overrides, err := NewSchedules(cfg.Scheduling, playlistBoardConfigs(boards), boards, cfg.Datasources, feeds, feeds)
-					return StartupRotation{Boards: boards, Playlists: playlists, Overrides: overrides}, err
+					return StartupRotation{Boards: boards, Plan: RotationPlan{playlists: playlists, overrides: overrides}}, err
 				})
 		}()
 		synctest.Wait()

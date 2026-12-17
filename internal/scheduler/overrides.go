@@ -34,15 +34,15 @@ func NewBoardOverrideSchedule(
 	datasources config.DatasourcesConfig,
 	loaded, started map[string]types.Datasource,
 ) (*BoardOverrideSchedule, error) {
-	sources := newSchedulingSources(datasources, loaded, started)
-	schedule, err := newBoardOverrideSchedule(configured, boards, initialized, sources)
+	sources := &schedulingSources{catalog: schedulingCatalog(datasources, loaded, started), resolved: make(map[string]schedulingSource)}
+	schedule, err := newBoardOverrideSchedule(configured, boards, initialized, sources, false)
 	if schedule != nil {
 		schedule.sources = sources.providers
 	}
 	return schedule, err
 }
 
-func newBoardOverrideSchedule(configured []config.BoardOverrideConfig, boards config.BoardsConfig, initialized []plugins.BoardEntry, sources *schedulingSources) (*BoardOverrideSchedule, error) {
+func newBoardOverrideSchedule(configured []config.BoardOverrideConfig, boards config.BoardsConfig, initialized []plugins.BoardEntry, sources *schedulingSources, reloading bool) (*BoardOverrideSchedule, error) {
 	if len(configured) == 0 {
 		return nil, nil
 	}
@@ -92,6 +92,9 @@ func newBoardOverrideSchedule(configured []config.BoardOverrideConfig, boards co
 		}
 		board, ok := available[rule.Board]
 		if !ok {
+			if reloading {
+				return nil, fmt.Errorf("board_overrides[%d]: board %q could not be initialized", i, rule.Board)
+			}
 			continue
 		}
 		index, exists := boardIndices[rule.Board]

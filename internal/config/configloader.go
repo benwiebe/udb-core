@@ -1,8 +1,12 @@
 package config
 
 import (
+	"bytes"
+	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"os"
+	"path/filepath"
 )
 
 const defaultConfigPath = "./config.json"
@@ -10,6 +14,8 @@ const defaultConfigPath = "./config.json"
 type ConfigLoader struct {
 	configPath string
 	config     *RootConfig
+	revision   [sha256.Size]byte
+	fields     map[string]any
 }
 
 func NewConfigLoaderWithPath(pathOverride string) *ConfigLoader {
@@ -23,23 +29,44 @@ func NewDefaultConfigLoader() *ConfigLoader {
 }
 
 func (loader *ConfigLoader) Load() error {
-	// Open the config file
-	file, err := os.Open(loader.configPath)
+	path, err := filepath.Abs(loader.configPath)
 	if err != nil {
 		return err
 	}
-	defer file.Close()
-
-	// Read the file contents
-	decoder := json.NewDecoder(file)
-	var config RootConfig
-	if err := decoder.Decode(&config); err != nil {
+	data, err := os.ReadFile(path)
+	if err != nil {
 		return err
 	}
-
-	// Store the loaded config in the loader
-	loader.config = &config
+	cfg, fields, err := parseConfig(data)
+	if err != nil {
+		return err
+	}
+	loader.configPath, loader.config, loader.fields = path, cfg, fields
+	loader.revision = sha256.Sum256(data)
 	return nil
+}
+
+func parseConfig(data []byte) (*RootConfig, map[string]any, error) {
+	var cfg *RootConfig
+	if err := json.Unmarshal(data, &cfg); err != nil {
+		return nil, nil, err
+	}
+	if cfg == nil {
+		return nil, nil, errors.New("config must be a JSON object")
+	}
+	// Compare recognized fields as JSON values, including raw plugin settings.
+	// Object key order and formatting do not change the saved configuration.
+	normalized, err := json.Marshal(cfg)
+	if err != nil {
+		return nil, nil, err
+	}
+	decoder := json.NewDecoder(bytes.NewReader(normalized))
+	decoder.UseNumber()
+	var fields map[string]any
+	if err := decoder.Decode(&fields); err != nil {
+		return nil, nil, err
+	}
+	return cfg, fields, nil
 }
 
 // GetConfig returns the loaded configuration

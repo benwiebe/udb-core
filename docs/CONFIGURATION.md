@@ -16,6 +16,14 @@ UDB reads `config.json` from the working directory.
 }
 ```
 
+## Editing while UDB runs
+
+Save changes to `config.json` while UDB is running. Playlist order, weekly windows, priorities, board order and duration overrides within playlists, `default_playlist`, and scheduling conditions and board overrides can all reload live. Use a default playlist to edit the all-day board order. A `scheduling.timezone` change can reload when there are no weekly off-hours or brightness windows.
+
+An accepted edit cancels the current board visit after any in-progress render returns. The scheduler starts at the first eligible board in the playlist or override rotation selected at that time. Active alerts finish and queued alerts keep their order. During off-hours, UDB takes the new schedule for the next wake.
+
+Check the UDB log for `config reload applied`. `config reload queued` means the scheduler is waiting to take the change. If the file is incomplete, missing, or invalid, UDB keeps the running schedule and tries again on the next save. Changes to `display`, `plugins`, `datasources`, `boards`, `alert_boards`, or `power_management` require a restart. The `config reload requires restart` log names the affected sections. If one save includes both live changes and restart-required changes, the whole save waits for restart.
+
 ---
 
 ## `display`

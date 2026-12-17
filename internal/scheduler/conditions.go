@@ -3,6 +3,7 @@ package scheduler
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"math"
 	"slices"
 	"time"
@@ -36,48 +37,65 @@ const (
 )
 
 type schedulingSources struct {
-	ids       map[string]int
+	catalog   map[string]schedulingSourceInfo
 	resolved  map[string]schedulingSource
-	loaded    map[string]types.Datasource
-	started   map[string]types.Datasource
 	providers []types.SchedulingDatasource
 }
 
-func newSchedulingSources(configured config.DatasourcesConfig, loaded, started map[string]types.Datasource) *schedulingSources {
-	s := &schedulingSources{
-		ids:      make(map[string]int, len(configured)),
-		resolved: make(map[string]schedulingSource),
-		loaded:   loaded, started: started,
-	}
+type schedulingSourceInfo struct {
+	count    int
+	loaded   bool
+	fields   map[string]types.SchedulingField
+	supports bool
+	started  types.SchedulingDatasource
+}
+
+func schedulingCatalog(configured config.DatasourcesConfig, loaded, started map[string]types.Datasource) map[string]schedulingSourceInfo {
+	catalog := make(map[string]schedulingSourceInfo, len(configured))
 	for _, source := range configured {
-		s.ids[source.Id]++
+		info := catalog[source.Id]
+		info.count++
+		catalog[source.Id] = info
 	}
-	return s
+	for id, info := range catalog {
+		if info.count != 1 {
+			continue
+		}
+		info.loaded = loaded[id] != nil
+		provider, ok := loaded[id].(types.SchedulingDatasource)
+		info.supports = ok
+		if ok {
+			info.fields = maps.Clone(provider.SchedulingFields())
+			for name, field := range info.fields {
+				field.EnumValues = slices.Clone(field.EnumValues)
+				info.fields[name] = field
+			}
+		}
+		info.started, _ = started[id].(types.SchedulingDatasource)
+		catalog[id] = info
+	}
+	return catalog
 }
 
 func (s *schedulingSources) resolve(id string) (schedulingSource, error) {
 	if source, exists := s.resolved[id]; exists {
 		return source, nil
 	}
-	switch s.ids[id] {
+	info := s.catalog[id]
+	switch info.count {
 	case 0:
 		return schedulingSource{}, fmt.Errorf("unknown datasource %q", id)
 	case 1:
 	default:
 		return schedulingSource{}, fmt.Errorf("duplicate datasource id %q", id)
 	}
-	source := schedulingSource{index: -1}
-	if ds := s.loaded[id]; ds != nil {
-		provider, ok := ds.(types.SchedulingDatasource)
-		if !ok {
-			return source, fmt.Errorf("datasource %q does not expose scheduling facts", id)
-		}
-		source.fields = provider.SchedulingFields()
-		source.loaded = true
+	source := schedulingSource{index: -1, fields: info.fields, loaded: info.loaded}
+	if info.loaded && !info.supports {
+		return source, fmt.Errorf("datasource %q does not expose scheduling facts", id)
 	}
-	if ds, ok := s.started[id].(types.SchedulingDatasource); ok {
+	if info.started != nil {
 		source.index = len(s.providers)
-		s.providers = append(s.providers, ds)
+		s.providers = append(s.providers, info.started)
 	}
 	s.resolved[id] = source
 	return source, nil

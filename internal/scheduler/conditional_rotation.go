@@ -13,6 +13,29 @@ import (
 const schedulingFactsInterval = time.Second
 
 func (r *boardRotation) runWithConditions(ctx context.Context, boards []plugins.BoardEntry, playlists *PlaylistSchedule, power *PowerSchedule, overrides *BoardOverrideSchedule) {
+	if r.alerts != nil {
+		r.alerts.open(ctx, power)
+		defer r.alerts.close()
+		r.alertChecks = r.alerts.ready
+		defer func() { r.alertChecks = nil }()
+	}
+	r.reloadChecks = r.reload.notifications()
+	defer func() { r.reloadChecks = nil }()
+	for ctx.Err() == nil && (power == nil || !power.isOff(time.Now())) {
+		if r.reload != nil {
+			r.reload.accept()
+			if plan := r.reload.current; plan != nil {
+				playlists, overrides = plan.playlists, plan.overrides
+			}
+		}
+		r.runPlan(ctx, boards, playlists, power, overrides)
+		if !r.reload.pending() {
+			return
+		}
+	}
+}
+
+func (r *boardRotation) runPlan(ctx context.Context, boards []plugins.BoardEntry, playlists *PlaylistSchedule, power *PowerSchedule, overrides *BoardOverrideSchedule) {
 	var sources []types.SchedulingDatasource
 	if overrides != nil {
 		sources = overrides.sources
@@ -31,13 +54,6 @@ func (r *boardRotation) runWithConditions(ctx context.Context, boards []plugins.
 		r.selectionChecks = nil
 		r.checkVisit = nil
 	}()
-	if r.alerts != nil {
-		r.alerts.open(ctx, power)
-		defer r.alerts.close()
-		r.alertChecks = r.alerts.ready
-		defer func() { r.alertChecks = nil }()
-	}
-
 	activePlaylist := &playlist{boards: boards}
 	var nextCheck, evaluatedAt time.Time
 	refresh := func(now time.Time) {
@@ -66,7 +82,7 @@ func (r *boardRotation) runWithConditions(ctx context.Context, boards []plugins.
 
 	for ctx.Err() == nil {
 		now := time.Now()
-		if power != nil && power.isOff(now) {
+		if r.reload.pending() || (power != nil && power.isOff(now)) {
 			return
 		}
 		if r.alerts != nil && r.alerts.hasPending(now) {
@@ -103,7 +119,7 @@ func (r *boardRotation) runWithConditions(ctx context.Context, boards []plugins.
 		visit, cancel := context.WithCancel(ctx)
 		r.checkVisit = func() bool {
 			now := time.Now()
-			if power != nil && power.isOff(now) {
+			if r.reload.pending() || (power != nil && power.isOff(now)) {
 				cancel()
 				return false
 			}

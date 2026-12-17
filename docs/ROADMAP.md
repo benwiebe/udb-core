@@ -19,7 +19,7 @@ A CLI tool that lets users build a custom UDB package with their chosen plugins 
 
 **On-device updates:** A future workflow can accept a matching executable bundle and replace the installed version while keeping `config.json`. Design installation permissions and rollback for the whole bundle before adding web uploads.
 
-Changing which plugins are compiled in requires a new Core executable. Planned support for live config edits is described in [Configuration Hot Reload](#configuration-hot-reload).
+Changing which plugins are compiled in requires a new Core executable. [Scheduling config edits](CONFIGURATION.md#editing-while-udb-runs) can apply to a running instance.
 
 ---
 
@@ -98,16 +98,7 @@ type Controllable interface {
 
 ## Configuration Hot Reload
 
-### File change detection
-
-Watch the parent directory of `config.json` and reopen the file by name. Editors often save by renaming a temporary file over the original, which can invalidate a watch on the replaced file. Debounce bursts of events and skip identical contents. Native notifications are read-only and cheap for a small local directory. They use inotify on Linux and Raspberry Pi, kqueue on macOS, and `ReadDirectoryChangesW` on Windows. Consider a one- or two-second polling fallback for network mounts where remote edits may produce no local notification. [fsnotify platform support and FAQ](https://github.com/fsnotify/fsnotify)
-
-### First release
-
-- Reload playlist windows, priorities, the scheduling timezone, the default playlist, and rotation order and durations using existing board instances.
-- Parse and validate a candidate config and resolve playlist references before applying it. Keep the last good config active through incomplete writes, a temporarily missing file, and validation failures. If a save includes fields that require a restart, report those fields and leave the entire edit pending.
-- Let the scheduler apply the new schedule in one update. Cancel the current rotation, wait for any active render call to return, and start at the first board in the playlist selected for the current time or in the fallback rotation. This also interrupts a dynamic board with an unlimited slot. Preserving the current visit and elapsed time is a separate scheduling decision.
-- Verify repeated saves by atomic replacement, recovery after invalid or missing files, and schedule changes during a long render or an unlimited slot.
+[Local scheduling edits](CONFIGURATION.md#editing-while-udb-runs) already reload from `config.json`. The [configuration management design](CONFIG_MANAGEMENT_DESIGN.md) describes the planned browser editor and how it can reuse the scheduler handoff.
 
 ### Follow-up work
 

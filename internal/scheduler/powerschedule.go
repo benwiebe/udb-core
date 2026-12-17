@@ -137,13 +137,20 @@ func (s *PowerSchedule) brightnessAt(now time.Time) int {
 	return s.defaultBrightness
 }
 
-func (s *PowerSchedule) waitForOffHoursChange(ctx context.Context, off bool) {
+func (s *PowerSchedule) waitForOffHoursChange(ctx context.Context, off bool, reload *rotationReload) {
 	for ctx.Err() == nil {
 		now := time.Now().In(s.location)
 		if s.isOff(now) != off {
 			return
 		}
-		wait(ctx, untilNextScheduleCheck(now))
+		timer := time.NewTimer(untilNextScheduleCheck(now))
+		select {
+		case <-ctx.Done():
+		case <-timer.C:
+		case <-reload.notifications():
+			reload.accept()
+		}
+		timer.Stop()
 	}
 }
 

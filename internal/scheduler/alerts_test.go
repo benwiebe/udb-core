@@ -118,7 +118,7 @@ func TestOffHoursCancelAlertAndClearQueue(t *testing.T) {
 		queue, source := testAlertQueue(board)
 		ctx, cancel := context.WithCancel(context.Background())
 		defer cancel()
-		go runDisplaySchedule(ctx, d, power, nil, func(active context.Context) {
+		go runDisplaySchedule(ctx, d, power, nil, nil, func(active context.Context) {
 			r := boardRotation{display: d, alerts: queue, blank: blank}
 			r.run(active, nil, nil, power, nil)
 		})

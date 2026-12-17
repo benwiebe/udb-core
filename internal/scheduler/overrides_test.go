@@ -243,7 +243,7 @@ func TestBoardOverrideYieldsToOffHoursAndRechecksOnWake(t *testing.T) {
 		done := make(chan struct{})
 		go func() {
 			defer close(done)
-			runDisplaySchedule(ctx, d, hours, nil, func(active context.Context) {
+			runDisplaySchedule(ctx, d, hours, nil, nil, func(active context.Context) {
 				newBoardRotation(active, d, hours).runWithConditions(active, boards, nil, hours, overrides)
 			})
 		}()

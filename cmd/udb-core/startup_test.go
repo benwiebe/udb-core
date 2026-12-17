@@ -126,9 +126,10 @@ func TestAlertOnlyConfigFromStartupThroughDisplay(t *testing.T) {
 		defer cancel()
 		done := make(chan error, 1)
 		go func() {
-			done <- scheduler.RunWithSplash(ctx, d, nil, func(bool, bool) image.Image { return splash }, nil,
+			done <- scheduler.RunWithSplash(ctx, d, nil, func(bool, bool) image.Image { return splash }, nil, nil,
 				func(report plugins.StartupErrorReporter) (scheduler.StartupRotation, error) {
-					return initializeRotation(ctx, &cfg, registered, nil, report, nil)
+					rotation, _, err := initializeRotation(ctx, &cfg, registered, nil, report, nil)
+					return rotation, err
 				})
 		}()
 		synctest.Wait()
@@ -179,7 +180,7 @@ func TestInvalidAlertConfig(t *testing.T) {
 			ds := &alertFixtureSource{eventType: fixtureAlertType}
 			tc.change(&cfg, ds)
 			registered := plugins.PluginList{&alertFixturePlugin{ds, &alertFixtureBoard{}}}
-			_, err := initializeRotation(context.Background(), &cfg, registered, nil, nil, nil)
+			_, _, err := initializeRotation(context.Background(), &cfg, registered, nil, nil, nil)
 			if err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("got %v, want error containing %q", err, tc.want)
 			}
@@ -191,7 +192,7 @@ func TestAlertSourceStartFailureDisablesItsBoards(t *testing.T) {
 	cfg := alertFixtureConfig(t)
 	ds := &alertFixtureSource{eventType: fixtureAlertType, startErr: errors.New("unavailable")}
 	registered := plugins.PluginList{&alertFixturePlugin{ds, &alertFixtureBoard{}}}
-	result, err := initializeRotation(context.Background(), &cfg, registered, nil, nil, nil)
+	result, _, err := initializeRotation(context.Background(), &cfg, registered, nil, nil, nil)
 	if err != nil || result.Alerts != nil || ds.publish == nil || ds.publish(fixtureEvent()) {
 		t.Fatalf("failed datasource left an active alert route: %v, %v", result.Alerts, err)
 	}

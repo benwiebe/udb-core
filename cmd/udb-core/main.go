@@ -94,8 +94,18 @@ func run() int {
 	splash := func(warning, hadError bool) image.Image {
 		return display.StartupProgressSplash(appConfig.Display.Width, appConfig.Display.Height, int(completed.Load()), total, warning, hadError)
 	}
-	err = scheduler.RunWithSplash(ctx, displayInstance, powerSchedule, splash, updates, func(report plugins.StartupErrorReporter) (scheduler.StartupRotation, error) {
-		return initializeRotation(ctx, appConfig, selected, powerSchedule, report, done)
+	plans := scheduler.NewRotationUpdates()
+	var configWatcher sync.WaitGroup
+	defer func() {
+		cancel()
+		configWatcher.Wait()
+	}()
+	err = scheduler.RunWithSplash(ctx, displayInstance, powerSchedule, splash, updates, plans, func(report plugins.StartupErrorReporter) (scheduler.StartupRotation, error) {
+		rotation, compiler, err := initializeRotation(ctx, appConfig, selected, powerSchedule, report, done)
+		if err == nil && (len(rotation.Boards) != 0 || rotation.Alerts != nil) {
+			configWatcher.Go(func() { watchScheduling(ctx, configLoader, compiler, plans) })
+		}
+		return rotation, err
 	})
 	if err != nil || displayFailed.Load() {
 		return 1
@@ -103,7 +113,19 @@ func run() int {
 	return 0
 }
 
-func initializeRotation(ctx context.Context, appConfig *config.RootConfig, selected plugins.PluginList, powerSchedule *scheduler.PowerSchedule, report plugins.StartupErrorReporter, done plugins.StartupItemDone) (scheduler.StartupRotation, error) {
+func watchScheduling(ctx context.Context, loader *config.ConfigLoader, compiler *scheduler.ScheduleCompiler, plans *scheduler.RotationUpdates) {
+	loader.WatchScheduling(ctx, func(scheduling config.SchedulingConfig, revision string) error {
+		plan, err := compiler.Compile(scheduling, true)
+		if err != nil {
+			return err
+		}
+		slog.Info("config reload queued", "revision", revision)
+		plans.Submit(plan, func() { slog.Info("config reload applied", "revision", revision) })
+		return nil
+	})
+}
+
+func initializeRotation(ctx context.Context, appConfig *config.RootConfig, selected plugins.PluginList, powerSchedule *scheduler.PowerSchedule, report plugins.StartupErrorReporter, done plugins.StartupItemDone) (scheduler.StartupRotation, *scheduler.ScheduleCompiler, error) {
 	pluginData := plugins.LoadPlugins(selected, appConfig.Plugins, report, done)
 	slog.Info("plugins loaded")
 
@@ -114,7 +136,7 @@ func initializeRotation(ctx context.Context, appConfig *config.RootConfig, selec
 	loadedDatasources := plugins.LoadDatasources(pluginData, appConfig.Datasources, report, done)
 	alertBoards, err := plugins.LoadAlertBoards(pluginData, appConfig.AlertBoards, loadedDatasources, dims, done)
 	if err != nil {
-		return scheduler.StartupRotation{}, err
+		return scheduler.StartupRotation{}, nil, err
 	}
 	alertQueue := scheduler.NewAlertQueue(alertBoards, loadedDatasources)
 	scheduler.StartDatasourcePower(ctx, powerSchedule, loadedDatasources)
@@ -125,15 +147,14 @@ func initializeRotation(ctx context.Context, appConfig *config.RootConfig, selec
 	boards := plugins.LoadBoards(pluginData, appConfig.Boards, report, done)
 	plugins.WireDatasources(boards, datasourceMap, report)
 	initializedBoards := plugins.InitBoards(boards, dims, report, done)
-	playlists, overrides, err := scheduler.NewSchedules(appConfig.Scheduling, appConfig.Boards,
-		initializedBoards, appConfig.Datasources, loadedDatasources, datasourceMap)
+	compiler := scheduler.NewScheduleCompiler(appConfig.Boards, initializedBoards, appConfig.Datasources, loadedDatasources, datasourceMap)
+	plan, err := compiler.Compile(appConfig.Scheduling, false)
 	if err != nil {
-		return scheduler.StartupRotation{}, err
+		return scheduler.StartupRotation{}, nil, err
 	}
 	return scheduler.StartupRotation{
-		Boards:    initializedBoards,
-		Playlists: playlists,
-		Overrides: overrides,
-		Alerts:    alertQueue,
-	}, nil
+		Boards: initializedBoards,
+		Plan:   plan,
+		Alerts: alertQueue,
+	}, compiler, nil
 }

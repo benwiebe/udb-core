@@ -37,14 +37,33 @@ type PlaylistSchedule struct {
 func NewSchedules(scheduling config.SchedulingConfig, configured config.BoardsConfig, initialized []plugins.BoardEntry,
 	datasources config.DatasourcesConfig, loaded, started map[string]types.Datasource,
 ) (*PlaylistSchedule, *BoardOverrideSchedule, error) {
-	sources := newSchedulingSources(datasources, loaded, started)
-	playlists, err := newPlaylistSchedule(scheduling, configured, initialized, sources)
+	plan, err := NewScheduleCompiler(configured, initialized, datasources, loaded, started).Compile(scheduling, false)
+	return plan.playlists, plan.overrides, err
+}
+
+// ScheduleCompiler retains the running instances and a snapshot of their fact
+// catalogs so a reload can compile independently of rendering and fact reads.
+type ScheduleCompiler struct {
+	configured  config.BoardsConfig
+	initialized []plugins.BoardEntry
+	catalog     map[string]schedulingSourceInfo
+}
+
+func NewScheduleCompiler(configured config.BoardsConfig, initialized []plugins.BoardEntry, datasources config.DatasourcesConfig,
+	loaded, started map[string]types.Datasource,
+) *ScheduleCompiler {
+	return &ScheduleCompiler{configured, initialized, schedulingCatalog(datasources, loaded, started)}
+}
+
+func (c *ScheduleCompiler) Compile(scheduling config.SchedulingConfig, reloading bool) (RotationPlan, error) {
+	sources := &schedulingSources{catalog: c.catalog, resolved: make(map[string]schedulingSource)}
+	playlists, err := newPlaylistSchedule(scheduling, c.configured, c.initialized, sources)
 	if err != nil {
-		return nil, nil, fmt.Errorf("invalid playlist schedule: %w", err)
+		return RotationPlan{}, fmt.Errorf("invalid playlist schedule: %w", err)
 	}
-	overrides, err := newBoardOverrideSchedule(scheduling.BoardOverrides, configured, initialized, sources)
+	overrides, err := newBoardOverrideSchedule(scheduling.BoardOverrides, c.configured, c.initialized, sources, reloading)
 	if err != nil {
-		return nil, nil, fmt.Errorf("invalid board override schedule: %w", err)
+		return RotationPlan{}, fmt.Errorf("invalid board override schedule: %w", err)
 	}
 	if playlists != nil {
 		playlists.sources = sources.providers
@@ -52,22 +71,22 @@ func NewSchedules(scheduling config.SchedulingConfig, configured config.BoardsCo
 	if overrides != nil {
 		overrides.sources = sources.providers
 	}
-	return playlists, overrides, nil
+	return RotationPlan{playlists: playlists, overrides: overrides}, nil
 }
 
 // NewPlaylistSchedule resolves playlist references against initialized boards.
 // A nil schedule uses the top-level board rotation directly.
 func NewPlaylistSchedule(scheduling config.SchedulingConfig, configured config.BoardsConfig, initialized []plugins.BoardEntry) (*PlaylistSchedule, error) {
-	return newPlaylistSchedule(scheduling, configured, initialized, newSchedulingSources(nil, nil, nil))
+	return newPlaylistSchedule(scheduling, configured, initialized, &schedulingSources{})
 }
 
 func newPlaylistSchedule(scheduling config.SchedulingConfig, configured config.BoardsConfig, initialized []plugins.BoardEntry, sources *schedulingSources) (*PlaylistSchedule, error) {
-	if len(scheduling.Playlists) == 0 && scheduling.DefaultPlaylist == "" {
-		return nil, nil
-	}
 	location, err := scheduleLocation(scheduling.Timezone)
 	if err != nil {
 		return nil, err
+	}
+	if len(scheduling.Playlists) == 0 && scheduling.DefaultPlaylist == "" {
+		return nil, nil
 	}
 
 	boardsByID := make(map[string]*plugins.BoardEntry)

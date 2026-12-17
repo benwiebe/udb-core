@@ -32,7 +32,7 @@ ConfigLoader ──► RootConfig
 
 ### Config
 
-`internal/config` parses `config.json` into a `RootConfig` struct. The loader is straightforward — no merging, no environment variable substitution, no defaults beyond what Go's zero values provide. The config file is the single source of truth.
+`internal/config` parses `config.json` into a `RootConfig` struct. The config file is the single source of truth. Core watches its parent directory so it can reopen the file after an editor replaces it. Core compiles accepted scheduling edits against the existing board instances and a snapshot of datasource field catalogs. A candidate that changes startup settings stays pending for restart.
 
 ### Plugin System
 
@@ -102,6 +102,8 @@ The `plugin_imports.go` file is managed by udb-builder. Developers can also edit
 Dynamic boards receive a `RenderContext` with the frame time (`Now`), the time since the visit began (`Elapsed`), and the configured slot length (`SlotDuration`, zero if unlimited). Boards use it for visit-relative behaviour without tracking scheduler state themselves; the scheduler remains the only component that decides which board is on screen and for how long.
 
 Playlist entries reuse initialized board instances and can override the slot length for a visit. The scheduler resolves weekly windows in the configured timezone and cancels the current rotation when a different playlist wins. It starts that playlist at its first entry after any active render returns.
+
+The scheduler accepts a reloaded playlist and override plan together between visits. An active alert keeps its visit, pending alerts keep their order, and off-hours can accept a plan without opening the display. The file watcher can validate more edits while the scheduler waits for a render to return.
 
 For dynamic boards, the scheduler also listens on the datasource's `DataChanged()` channel. If the datasource signals a change, the board is re-rendered immediately rather than waiting for the frame timer to expire. Datasources that return `nil` from `DataChanged()` opt out of this — a nil channel blocks forever in a `select`, which is the correct no-op.
 
