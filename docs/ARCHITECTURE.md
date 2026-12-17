@@ -38,7 +38,7 @@ ConfigLoader ──► RootConfig
 
 UDB uses a **statically-linked plugin model**. Plugins are normal Go packages compiled into the binary at build time. There are no `.so` files, no runtime dynamic loading, and no ABI compatibility requirements.
 
-Core and plugins both depend on `udb-plugin-library`. The library owns the registry, interfaces, optional capabilities, and shared rendering helpers. Plugins and the library must never depend on Core. Core links concrete plugins through the blank imports in `plugin_imports.go`.
+Core and plugins both depend on `udb-plugin-library`. The library owns the registry, interfaces, optional capabilities, and shared rendering helpers. Plugins and the library must never depend on Core. Core links concrete plugins through the blank imports in `cmd/udb-core/plugin_imports.go`.
 
 #### How plugins register
 
@@ -70,7 +70,7 @@ The `plugins` config block supplies credentials and settings. A referenced plugi
 
 #### Distribution and custom builds
 
-End users download a pre-built binary from GitHub Releases that includes a curated set of official plugins. Users who want a different set of plugins use **udb-builder** (a separate CLI tool) to compile a binary with their chosen plugins on their own machine. The Pi never compiles anything. See [ROADMAP.md](ROADMAP.md) for the udb-builder plan.
+The [package targets](SETUP.md#transfer-a-build) produce matched executable bundles for transfer to a Pi. Build with the defaults or provide `PLUGINS` to choose which plugins go into Core. See [ROADMAP.md](ROADMAP.md) for the planned standalone udb-builder workflow.
 
 The `plugin_imports.go` file is managed by udb-builder. Developers can also edit it manually.
 
@@ -112,6 +112,10 @@ With weekly off-hours configured, the scheduler cancels the active rotation when
 The brightness schedule uses the same weekly windows and timezone. While HUB75 is awake, the render loop applies each brightness change and redraws the current image. The board's visit and frame deadlines continue to run. On wake, the fresh rotation applies the current brightness before its first frame.
 
 ### Display
+
+Core is the application launched by `udb`. Its entry point lives in `cmd/udb-core`. Core owns configuration, plugin initialization, rendering, scheduling, and management, and starts a display session when it needs output. The `udb-display` companion in `cmd/udb-display` registers and runs all the outputs, including HTTP preview and stub. Adding a backend extends the worker registry. The transport and display contracts are private to this repository.
+
+Ordinary launches start the worker under Core's account. When Linux `udb` is started with `sudo` or as a root-started service, the separate bootstrap in `cmd/udb` starts Core with non-root credentials before its plugin initializers run. A backend that needs hardware privileges can ask, through Core, for a one-time elevated worker startup. The bootstrap starts the fixed `udb-display` executable on Core's behalf. The worker opens the hardware and drops privileges before receiving frames, and the bootstrap gives up its own elevation. Core controls the session and sends frames and optional sleep, wake, and brightness operations over an inherited Unix socket. See the [display privilege plan](DISPLAY_DRIVER_PRIVILEGE_PLAN.md).
 
 `internal/display` defines a two-method interface:
 
@@ -180,7 +184,7 @@ display.Render(img)
 LED panel / browser / log
 ```
 
-The scheduler shows startup progress at the current brightness until it can hand off to the first board. The total includes one item per selected registered plugin and one per configured datasource, board, or alert board. Several components can share a plugin and its single progress item. The count advances as Core processes each item, including failures and skips. The display stays blank during scheduled off-hours while initialization continues. On HUB75, the native driver drops privileges before plugin configuration and datasource and board initialization.
+The scheduler shows startup progress at the current brightness until it can hand off to the first board. The total includes one item per selected registered plugin and one per configured datasource, board, or alert board. Several components can share a plugin and its single progress item. The count advances as Core processes each item, including failures and skips. The display stays blank during scheduled off-hours while initialization continues.
 
 Recoverable startup errors turn the progress bar yellow and replace **LOADING** with **ERROR** for two seconds. The count continues advancing and the bar stays yellow until the first board takes over. A fatal startup error such as an invalid playlist or no usable boards displays a red **ERROR / STOPPING** notice and exits with a failure status after three seconds. Startup errors detected before the display opens are reported in the logs.
 

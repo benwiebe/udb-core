@@ -28,7 +28,7 @@ go get github.com/benwiebe/udb-plugin-library
 
 ## Plugin Entry Point
 
-Plugins register themselves by calling `udb_plugin_library.Register()` from an `init()` function. The blank import of your package in `plugin_imports.go` triggers this automatically at startup.
+Plugins register themselves by calling `udb_plugin_library.Register()` from an `init()` function. The blank import of your package in `cmd/udb-core/plugin_imports.go` triggers this automatically when Core starts.
 
 ```go
 package my_udb_plugin

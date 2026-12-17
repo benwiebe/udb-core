@@ -23,17 +23,7 @@ if ! command -v zig &>/dev/null; then
     exit 1
 fi
 
-if [ -d "$LIB_DIR/.git" ]; then
-    echo "rpi-rgb-led-matrix already cloned for $TARGET, skipping"
-else
-    echo "Cloning rpi-rgb-led-matrix for $TARGET..."
-    mkdir -p "$(dirname "$LIB_DIR")"
-    git clone --depth=1 https://github.com/hzeller/rpi-rgb-led-matrix.git "$LIB_DIR"
-fi
-
-# Apply the same GPIO slowdown patch as the native build.
-sed -i.bak 's/.*RGB_SLOWDOWN_GPIO.*/DEFINE+=-DRGB_SLOWDOWN_GPIO=2/' "$LIB_DIR/lib/Makefile" \
-    && rm -f "$LIB_DIR/lib/Makefile.bak"
+sh "$SCRIPT_DIR/checkout_matrix_library.sh" "$LIB_DIR"
 
 echo "Cross-compiling rpi-rgb-led-matrix for $TARGET..."
 CPU_FLAG=""

@@ -2,24 +2,20 @@
 // It is always compiled in (no build tag) so it can be used on any platform,
 // including Linux/Raspberry Pi when you want to run without hardware attached.
 
-package display
+package software
 
 import (
 	"image"
 	"log/slog"
 
-	"github.com/benwiebe/udb-core/internal/config"
+	"github.com/benwiebe/udb-core/internal/display/device"
 )
-
-func init() {
-	register("stub", driver{open: newStubDisplay})
-}
 
 type StubDisplay struct{}
 
-func newStubDisplay(cfg config.DisplayConfig) (Display, error) {
+func OpenStub(cfg device.Config, _ bool) (device.Display, image.Point, error) {
 	slog.Info("stub display initialized", "width", cfg.Width, "height", cfg.Height)
-	return StubDisplay{}, nil
+	return StubDisplay{}, image.Pt(cfg.Width, cfg.Height), nil
 }
 
 func (d StubDisplay) Render(img image.Image) error {

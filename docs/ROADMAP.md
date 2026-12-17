@@ -1,6 +1,6 @@
 # Roadmap
 
-This document covers planned post-MVP enhancements. The MVP scope is a simple round-robin display loop on a fixed display size — enough to validate the full plugin contract end-to-end and build useful real-world boards.
+This document tracks proposed enhancements, not a commitment to implement every design as written. Current features include scheduled playlists and overrides, alert boards, startup progress, weekly display sleep and brightness schedules, and an HTTP display preview. See [Configuration](CONFIGURATION.md) and [Plugin Authoring](PLUGIN_AUTHORING.md) for supported behavior.
 
 Proposed plugin-facing interfaces and types belong in `udb-plugin-library`. Core owns runtime policy, configuration, and wiring through those contracts.
 
@@ -8,23 +8,18 @@ Proposed plugin-facing interfaces and types belong in `udb-plugin-library`. Core
 
 ## udb-builder (separate repo)
 
-A CLI tool that lets users build a custom UDB binary with their chosen plugins without installing Go or Zig.
+A CLI tool that lets users build a custom UDB package with their chosen plugins without installing Go or Zig.
 
 **How it works:**
 
 1. User picks plugins (by Go module path), target hardware (Pi Zero, Pi 4, Pi 5, etc.), and output location
 2. udb-builder downloads and caches the Go toolchain (like rustup) and Zig (for CGO cross-compilation of the LED matrix library)
-3. It generates `plugin_imports.go` with the appropriate blank imports, runs `go build` with the right `GOOS`/`GOARCH`/`CGO_ENABLED` settings, and outputs a ready-to-run binary
+3. It generates `cmd/udb-core/plugin_imports.go` with the appropriate blank imports and builds a matched bundle for the target. The existing [package targets](SETUP.md#transfer-a-build) provide the archive format.
 4. The Pi never compiles anything
 
-**Binary update flow (on-device):**
+**On-device updates:** A future workflow can accept a matching executable bundle and replace the installed version while keeping `config.json`. Design installation permissions and rollback for the whole bundle before adding web uploads.
 
-1. User builds a new binary via udb-builder (or GitHub Actions fork)
-2. Uploads it via the UDB web UI
-3. Core writes it to a temp path, `os.Rename`s it over the current binary (atomic on Linux)
-4. Core calls `systemctl restart udb`; systemd starts the new binary
-
-Config changes (which boards to show, timings, datasource settings) hot-reload without a restart. Plugin changes require a new binary.
+Changing which plugins are compiled in requires a new Core executable. Planned support for live config edits is described in [Configuration Hot Reload](#configuration-hot-reload).
 
 ---
 
@@ -33,9 +28,9 @@ Config changes (which boards to show, timings, datasource settings) hot-reload w
 An embedded LAN-only web server for managing UDB without SSH.
 
 ### Core Features
-- **Live Config Editing:** Edit `config.json` with hot-reload (no restart needed for config-only changes).
-- **Binary Upload:** Web-based upload for plugin updates (triggers atomic swap + systemd restart via a `NOPASSWD` sudoers entry).
-- **Live Display Preview:** Real-time MJPEG stream or canvas preview of what the panel is drawing.
+- **Live Config Editing** will save changes to `config.json` and report whether UDB applied them, rejected them, or needs a restart. See [Configuration Hot Reload](#configuration-hot-reload).
+- **Package Upload:** Web-based upload for plugin updates, with installation and restart handled outside the unprivileged Core process.
+- **Live Display Preview:** Integrate the existing HTTP display's live PNG stream into the management UI, including when using a hardware display.
 - **System Status & Operations Dashboard:** Real-time view of active rotation, current showing board, display power state (Active / Dimmed / Sleep), CPU load, memory, and board temperature.
 - **Hardware Registry View:** Visual mapping of all assigned GPIO pins and I2C addresses, showing active claims and verifying no conflicts.
 
@@ -101,6 +96,29 @@ type Controllable interface {
 
 ---
 
+## Configuration Hot Reload
+
+### File change detection
+
+Watch the parent directory of `config.json` and reopen the file by name. Editors often save by renaming a temporary file over the original, which can invalidate a watch on the replaced file. Debounce bursts of events and skip identical contents. Native notifications are read-only and cheap for a small local directory. They use inotify on Linux and Raspberry Pi, kqueue on macOS, and `ReadDirectoryChangesW` on Windows. Consider a one- or two-second polling fallback for network mounts where remote edits may produce no local notification. [fsnotify platform support and FAQ](https://github.com/fsnotify/fsnotify)
+
+### First release
+
+- Reload playlist windows, priorities, the scheduling timezone, the default playlist, and rotation order and durations using existing board instances.
+- Parse and validate a candidate config and resolve playlist references before applying it. Keep the last good config active through incomplete writes, a temporarily missing file, and validation failures. If a save includes fields that require a restart, report those fields and leave the entire edit pending.
+- Let the scheduler apply the new schedule in one update. Cancel the current rotation, wait for any active render call to return, and start at the first board in the playlist selected for the current time or in the fallback rotation. This also interrupts a dynamic board with an unlimited slot. Preserving the current visit and elapsed time is a separate scheduling decision.
+- Verify repeated saves by atomic replacement, recovery after invalid or missing files, and schedule changes during a long render or an unlimited slot.
+
+### Follow-up work
+
+- **Brightness.** Apply brightness changes by redrawing the current frame and preserving the current slot. Restore `display.brightness` when the last brightness window is removed.
+- **Off-hours.** Re-evaluate sleep and wake immediately when the config changes, including when removing the last off-hours window while the display is asleep. The HUB75 worker prepares its real-time priority limit before dropping privileges when off-hours are configured at startup. Resolve that prerequisite before allowing a live edit to enable off-hours for the first time, and verify sleep and wake on a Raspberry Pi.
+- **Board instances.** Initialize and wire changed or added boards before switching the rotation. Define cleanup for replaced or removed boards given the current `Init`-only lifecycle. Reject a failed replacement and keep the old rotation. Startup currently logs and skips some board failures.
+- **Datasources and plugin settings.** Give replacement datasources their own cancellable lifetimes and account for shutdown, startup failures, and rewiring. Define how to validate and apply plugin settings safely because `Configure` operates on registered plugin instances.
+- **Display settings.** Handle backend replacement and recovery after a failed reopen. The HTTP worker releases its listener on close. Changing panel dimensions requires reinitializing boards with the new dimensions.
+
+---
+
 ## Multi-Size Display Support & Auto-Scaling
 
 Displays come in many sizes (32×64, 64×64, 64×128, chained panels, etc.). The planned strategy:
@@ -113,19 +131,13 @@ Displays come in many sizes (32×64, 64×64, 64×128, chained panels, etc.). The
 
 ---
 
-## Advanced Scheduling
+## Display Performance Follow-up
 
-### Time-Based Scheduling
+On a Pi Zero 2 W with a 64×32 HUB75 panel, a `top -H` sample showed one real-time UDB thread using about 64% of one core. This is consistent with the native matrix refresh thread; verify with on-device measurements before attributing the full cost to it.
 
-UDB supports [weekly playlist windows](CONFIGURATION.md#time-based-playlists), with a fallback rotation and optional per-entry duration overrides.
-
-Scheduled display sleep and off-hours are managed through the centralized Power Management engine (see below).
-
-### Data-driven board overrides
-
-UDB supports [board overrides](CONFIGURATION.md#data-driven-board-overrides)
-based on named datasource facts. The highest matching priority determines
-which configured boards rotate while the facts stay current.
+- Check for visible tearing on hardware. The HUB75 worker now uses the back buffer returned by the native swap operation for the next frame.
+- Profile board rendering and datasource work; consider avoiding unchanged clock and events redraws and repeated aircraft snapshot copies where measurements justify it.
+- Lower priority: evaluate exposing a native refresh-rate limit and sleep-while-limiting, potentially alongside adjustable PWM bit depth. Measure CPU, color quality, brightness, and flicker on actual hardware; retain stable display behavior as the priority.
 
 ---
 
@@ -141,9 +153,7 @@ Weekly off-hours are available in [configuration](CONFIGURATION.md#weekly-displa
 
 ### Scheduler CPU & Render Throttling
 
-When the display enters a sleep state:
-- The core scheduler pauses frame tick timers and animation loops, reducing Raspberry Pi CPU utilization and thermal output.
-- Datasources can pause polling or throttle their background refresh frequency until the display wakes.
+Scheduled off-hours already pause board rendering, and sleep-aware datasources can reduce their activity. Extend these behaviors to any future inactivity or sensor-driven sleep states.
 
 ### Display Power Interface
 
@@ -188,7 +198,7 @@ type PowerManager interface {
 
 Rather than introducing separate plugin classes for hardware sensors or input controllers, UDB reuses the **Datasource** concept for both network feeds (Home Assistant, MQTT) and physical hardware peripherals (GPIO PIR sensors, physical push buttons, rotary encoders, I2C light sensors).
 
-Datasources emit structured events over an event channel, and UDB Core routes those events across subsystems:
+Core already routes datasource alert events to alert boards. A broader event bus could route additional structured events across subsystems; its contract and delivery semantics remain to be designed:
 
 ```go
 type Event struct {
@@ -201,7 +211,7 @@ type Event struct {
 
 ### Core Event Routing
 
-- **Alert Engine:** Listens for `alert` events to preempt rotation with high-priority boards (e.g. goal celebration, doorbell notification, severe weather warning). Concurrent alerts are queued, and stale alerts past an expiry threshold are discarded.
+- **Alert Engine:** Consider integrating the existing queued alert mechanism with broader event routing.
 - **Power Management:** Listens for activity events (`motion_detected`, `button_press`, `presence_active`) to wake the display, reset idle countdown timers, or update target brightness.
 - **Navigation & System Control:** Listens for input events (`button_press`, `rotary_turn`) to manually cycle boards or switch rotation groups.
 
@@ -249,7 +259,7 @@ Before initializing plugins or starting displays, Core builds and validates a ha
 
 ## Hardware Safety & Enforcement Model
 
-To ensure plugin authors cannot bypass hardware claims or cause instability in compiled-in Go binaries, UDB implements a **4-layer enforcement architecture**:
+Consider a layered approach to hardware coordination. Compiled-in plugins run in the same process, so managed handles and linting alone cannot prevent intentional bypasses. Kernel protections depend on the device and driver and need validation alongside HUB75's direct hardware access.
 
 ```
 ┌────────────────────────────────────────────────────────┐
@@ -285,10 +295,10 @@ type HardwareContext interface {
 }
 ```
 
-This guarantees that plugins compile and run portably across platforms without low-level architecture-specific dependencies.
+Managed handles and desktop mocks could help plugin authors keep hardware logic portable.
 
 ### 2. Linux Kernel Character Device Locking
-Core claims pins using modern Linux GPIO character devices (`/dev/gpiochip*` via `libgpiod`) with `GPIO_V2_LINE_FLAG_USED`. Once Core holds line file descriptors, the Linux kernel refuses all subsequent access attempts from elsewhere in the process (returning `EBUSY` / `EPERM`).
+Investigate claiming GPIO lines through Linux character devices (`/dev/gpiochip*` via `libgpiod`), including whether this coordinates with the HUB75 driver and other ways of accessing GPIO.
 
 ### 3. Ecosystem Tooling & Mocks
 - **Desktop Mocks (`udb-plugin-library/testing`):** Provides simulated GPIO and I2C contexts so plugin authors can unit test hardware logic in CI on macOS/Windows without physical Raspberry Pi hardware.
@@ -296,22 +306,9 @@ Core claims pins using modern Linux GPIO character devices (`/dev/gpiochip*` via
 
 ---
 
-## Alert Boards
-
-Core supports datasource-triggered alert boards outside the regular rotation. An alert interrupts the current visit, runs for its effective duration, and lets normal scheduling resume once the queue drains.
-
-**Use cases:**
-- NHL goal scored → red light celebration board
-- Severe weather warning → urgent alert
-- A flight of interest lands → pop-up notification
-
-See [Configuration](CONFIGURATION.md#alert_boards) for datasource selection and duration bounds, and [Plugin Authoring](PLUGIN_AUTHORING.md#optional-alert-events) for event publishing and alert rendering. The use cases above require plugins that emit and render those events.
-
----
-
 ## Sound Output & Auxiliary Actuators (Audio & GPIO Outputs)
 
-In addition to visual rendering on the LED panel, UDB can trigger sound playback and physical actuators (e.g. goal horns, alert buzzers, strobe lights, relays) in response to datasource events.
+UDB could trigger sound playback and physical actuators (e.g. goal horns, alert buzzers, strobe lights, relays) in response to datasource events.
 
 ### Sound Output & Display Driver Constraints
 
@@ -326,12 +323,12 @@ On single-board computers (like the Raspberry Pi), driving HUB75 LED matrices re
 
 ### Supported Audio Solutions
 
-- **USB Audio (Recommended):** Standard USB audio adapters, USB mini-speakers, or USB DACs operate over the USB host controller and use the ALSA USB-Audio driver. They have **zero GPIO or hardware timer conflicts** with the display. UDB Core can play audio sound bites (`.wav` / `.mp3`) directly to ALSA for goal sirens, alert chimes, or alarm tones.
+- **USB Audio (candidate):** USB audio adapters and speakers avoid the direct GPIO conflicts described above. An ALSA playback implementation could provide goal sirens, alert chimes, or alarm tones.
 - **Bluetooth Audio:** Streaming audio over Bluetooth to external soundbars or smart speakers.
 
 ### Auxiliary Outputs via GPIO (Buzzers, LEDs, Relays, Strobes)
 
-Auxiliary physical actuators are supported and managed through Core's centralized hardware resource arbitration:
+Auxiliary physical actuators could be managed through the proposed hardware resource arbitration:
 
 - **Active Piezo Buzzers:** Require a single digital output pin (`HIGH`/`LOW`) to sound beeps, goal horns, or alert chirps.
 - **Notification Strobes & Relays:** Drive status LEDs, goal-light strobes, or relays triggering external 12V lighting.
@@ -359,7 +356,7 @@ Users map logical outputs to physical pins in `config.json`:
 }
 ```
 
-Core verifies that configured pins do not collide with HUB75 display lines and injects a managed `GPIOPin` handle supporting `.Write(bool)` operations.
+Core could validate configured pins against HUB75 display lines and inject a managed `GPIOPin` handle supporting `.Write(bool)` operations.
 
 ### Multi-Actuator Event Fan-Out
 
@@ -422,9 +419,7 @@ Users reference a plugin rotation in config:
 
 | Feature | Description |
 |---------|-------------|
-| Hot-reload config | Watch `config.json` for changes and reload without restart |
 | Multiple displays | Drive more than one LED panel simultaneously |
-| Startup splash | Show a boot animation while datasources initialize |
 | Animation caching | Cache pre-rendered `AnimatedBoard` frames in RAM |
 | Multi-zone display | Split a large panel into regions, each showing a different board |
 | gRPC/HTTP datasources | Built-in adapter so datasources can run on a separate machine |

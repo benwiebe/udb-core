@@ -31,11 +31,8 @@ jobs:
       - name: Go Mod Verify
         run: go mod verify
 
-      - name: Set-up LED Matrix Library
-        run: ./scripts/setup_matrix_library.sh
-
       - name: Build
-        run: go build -v ./...
+        run: make build
 
       - name: Test
-        run: go test -v ./...
+        run: make test

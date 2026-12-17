@@ -19,7 +19,7 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
-IMPORTS_FILE="$REPO_ROOT/plugin_imports.go"
+IMPORTS_FILE="$REPO_ROOT/cmd/udb-core/plugin_imports.go"
 
 if [ "$#" -eq 0 ]; then
     echo "Usage: $0 <module[@version]> [...]" >&2

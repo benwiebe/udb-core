@@ -2,7 +2,7 @@
 
 `udb-plugin-library` owns the public API shared by Core and plugins. Define all plugin-facing interfaces, optional capabilities, factory signatures, events, callbacks, and reusable rendering helpers there. Core owns runtime wiring, configuration, scheduling, and display policy. Keep importable Core implementation packages under `internal/`.
 
-Plugins must never import or depend on `udb-core`, directly or transitively. The plugin library must also be independent of Core. Core links concrete plugins only through blank imports in `plugin_imports.go` and uses their library interfaces at runtime.
+Plugins must never import or depend on `udb-core`, directly or transitively. The plugin library must also be independent of Core. Core links concrete plugins only through blank imports in `cmd/udb-core/plugin_imports.go` and uses their library interfaces at runtime.
 
 For a contract change, implement it in the sibling plugin library and use `go.work` for coordinated development. Verify that a standalone plugin module can use the contract with only the library as its UDB dependency. Land the Core change with a published library version that contains the contract, pin that version in `go.mod`, and verify it with `GOWORK=off make test`.
 
@@ -10,13 +10,23 @@ For a contract change, implement it in the sibling plugin library and use `go.wo
 
 Keep the default plugin set lightweight: `plugin_imports.go` contains only the blank imports for `github.com/benwiebe/udb-plugin-samples` and `github.com/benwiebe/udb-plugin-temporal` as a starting point. Users can add other plugins to their own builds. Do not commit additional default plugin imports, such as the hockey plugin, without explicit user approval for those specific additions.
 
-Temporary local edits to `plugin_imports.go` are allowed for testing. Before committing, check the staged diff and exclude this file unless the user has explicitly approved committing those specific changes.
+Temporary local edits to `plugin_imports.go` are allowed for testing. Before committing, verify that only the approved default plugin set is staged. A file move does not authorize staging local plugin additions.
+
+# Application and companion executables
+
+Core is UDB's primary orchestrator. It owns application startup, configuration, plugins, datasources, boards, scheduling, rendering policy, and management interfaces. Use internal packages to organize those responsibilities. Add a companion executable only when a concrete requirement for separate permissions, lifecycle, or fault isolation cannot be handled cleanly inside Core. Document that requirement and give the companion a narrow interface. Keep executables that share a private protocol in this repository and build and ship matching versions together.
+
+Core selects and controls the display session. `udb-display` hosts all display backends, including HTTP preview and stub. Add display protocols to its registry. The worker owns device or transport setup and cleanup. Core owns when and what to show. The display protocol is internal to UDB.
+
+Run Core under its intended non-root account before its Go package initializers run. Display setup must leave Core's credentials and config access independent of the selected backend. Core starts ordinary display workers itself. A plugin-free Linux bootstrap can authorize one startup of the fixed display executable on Core's behalf when the backend needs elevated hardware setup. The worker drops its startup privileges before accepting frames, and the bootstrap drops its own privileges after startup. Keep account and device permission handling out of the application and scheduler.
 
 # Build and test
 
 Use `go.work` for development across sibling repositories. The default plugins must resolve from published versions pinned in `go.mod`. Run `GOWORK=off make test` when changing plugin imports or Go module dependencies to verify that a standalone checkout builds and passes the tests.
 
 Use `make build` without `PLUGINS` for ordinary builds. Setting `PLUGINS` regenerates `plugin_imports.go` and runs `go get`, which can change `go.mod` and `go.sum`. Check the staged diff for unintended build changes and keep local configs, backups, and scratch plans out of commits.
+
+Use `make package`, `make package-pi`, or `make package-pi-zero` for transferable bundles. Include companion executables and example configuration. Keep local configuration, credentials, and backup files out of archives.
 
 # Configuration and plugin contracts
 

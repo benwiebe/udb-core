@@ -3,11 +3,10 @@ REPO_ROOT := $(shell git rev-parse --show-toplevel)
 LIB_DIR   := $(REPO_ROOT)/build/libs/rpi-rgb-led-matrix
 UNAME_S   := $(shell uname -s)
 
-# CGo flags are only needed on Linux where the Hub75 display code is compiled.
-# On other platforms the hub75display.go build tag is inactive and these are unused.
+# The Linux display host links the pinned matrix library. Core does not.
 ifeq ($(UNAME_S),Linux)
-export CGO_CFLAGS  := -I$(LIB_DIR)/include
-export CGO_LDFLAGS := -L$(LIB_DIR)/lib -lrgbmatrix -lstdc++ -lm
+MATRIX_ENV = CGO_CFLAGS="-O2 -g -I$(LIB_DIR)/include" \
+	CGO_LDFLAGS="$(LIB_DIR)/lib/librgbmatrix.a -lstdc++ -lm"
 endif
 
 # Space-separated list of plugin module paths (with optional @version) to include.
@@ -33,8 +32,15 @@ ZIG_CPU_ARMV6 := arm1176jzf_s
 
 LIB_DIR_ARM64 := $(REPO_ROOT)/build/libs/rpi-rgb-led-matrix-$(ZIG_TARGET_ARM64)
 LIB_DIR_ARMV6 := $(REPO_ROOT)/build/libs/rpi-rgb-led-matrix-$(ZIG_TARGET_ARMV6)
+PI_ENV = GOOS=linux $(PI_ARCH) CGO_ENABLED=1 \
+	CC="zig cc -target $(PI_TARGET) $(PI_CPU)" \
+	CXX="zig c++ -target $(PI_TARGET) $(PI_CPU)"
+PI_CFLAGS = -O2 -g -fno-sanitize=all
+PI_MATRIX_ENV = CGO_CFLAGS="$(PI_CFLAGS) -I$(PI_LIB_DIR)/include" \
+	CGO_LDFLAGS="$(PI_LIB_DIR)/lib/librgbmatrix.a -lstdc++ -lm"
 
 .PHONY: all build build-pi build-pi-arm64 build-pi-zero \
+        package package-pi package-pi-zero \
         test clean deps tidy setup-lib \
         setup-cross-lib-arm64 setup-cross-lib-armv6 \
         fmt vet
@@ -47,10 +53,16 @@ build: setup-lib
 ifneq ($(PLUGINS),)
 	./scripts/build-with-plugins.sh $(PLUGINS)
 endif
-	go build -v -o $(OUTPUT) .
+ifeq ($(UNAME_S),Linux)
+	go build -v -o $(OUTPUT)-core ./cmd/udb-core
+	go build -v -o $(OUTPUT) ./cmd/udb
+else
+	go build -v -o $(OUTPUT) ./cmd/udb-core
+endif
+	$(MATRIX_ENV) go build -v -o $(OUTPUT)-display ./cmd/udb-display
 
 test: setup-lib
-	go test -v ./...
+	$(MATRIX_ENV) go test -v ./...
 
 # Clone and compile the rpi-rgb-led-matrix C library (Linux only).
 # The script is idempotent: skips cloning if the repo is already present.
@@ -66,34 +78,55 @@ endif
 # Pi 3, Pi 4, Pi 5, Pi Zero 2 W — 64-bit arm64 OS (most common modern target)
 build-pi: build-pi-arm64
 
+build-pi-arm64: PI_ARCH = GOARCH=arm64
+build-pi-arm64: PI_TARGET = $(ZIG_TARGET_ARM64)
+build-pi-arm64: PI_LIB_DIR = $(LIB_DIR_ARM64)
 build-pi-arm64: setup-cross-lib-arm64
 ifneq ($(PLUGINS),)
 	./scripts/build-with-plugins.sh $(PLUGINS)
 endif
-	GOOS=linux GOARCH=arm64 CGO_ENABLED=1 \
-	CC="zig cc -target $(ZIG_TARGET_ARM64)" \
-	CXX="zig c++ -target $(ZIG_TARGET_ARM64)" \
-	CGO_CFLAGS="-I$(LIB_DIR_ARM64)/include" \
-	CGO_LDFLAGS="-L$(LIB_DIR_ARM64)/lib -lrgbmatrix -lstdc++ -lm" \
-	go build -v -o $(OUTPUT)-linux-arm64 .
+	$(PI_ENV) CGO_CFLAGS="$(PI_CFLAGS)" go build -v -o $(OUTPUT)-linux-arm64-core ./cmd/udb-core
+	$(PI_ENV) CGO_CFLAGS="$(PI_CFLAGS)" go build -v -o $(OUTPUT)-linux-arm64 ./cmd/udb
+	$(PI_ENV) $(PI_MATRIX_ENV) go build -v -o $(OUTPUT)-linux-arm64-display ./cmd/udb-display
 
 # Pi Zero / Pi Zero W — 32-bit ARMv6 OS
+build-pi-zero: PI_ARCH = GOARCH=arm GOARM=6
+build-pi-zero: PI_TARGET = $(ZIG_TARGET_ARMV6)
+build-pi-zero: PI_CPU = -mcpu=$(ZIG_CPU_ARMV6)
+build-pi-zero: PI_LIB_DIR = $(LIB_DIR_ARMV6)
 build-pi-zero: setup-cross-lib-armv6
 ifneq ($(PLUGINS),)
 	./scripts/build-with-plugins.sh $(PLUGINS)
 endif
-	GOOS=linux GOARCH=arm GOARM=6 CGO_ENABLED=1 \
-	CC="zig cc -target $(ZIG_TARGET_ARMV6) -mcpu=$(ZIG_CPU_ARMV6)" \
-	CXX="zig c++ -target $(ZIG_TARGET_ARMV6) -mcpu=$(ZIG_CPU_ARMV6)" \
-	CGO_CFLAGS="-I$(LIB_DIR_ARMV6)/include" \
-	CGO_LDFLAGS="-L$(LIB_DIR_ARMV6)/lib -lrgbmatrix -lstdc++ -lm" \
-	go build -v -o $(OUTPUT)-linux-armv6 .
+	$(PI_ENV) CGO_CFLAGS="$(PI_CFLAGS)" go build -v -o $(OUTPUT)-linux-armv6-core ./cmd/udb-core
+	$(PI_ENV) CGO_CFLAGS="$(PI_CFLAGS)" go build -v -o $(OUTPUT)-linux-armv6 ./cmd/udb
+	$(PI_ENV) $(PI_MATRIX_ENV) go build -v -o $(OUTPUT)-linux-armv6-display ./cmd/udb-display
 
 setup-cross-lib-arm64:
 	./scripts/setup-cross-compile-lib.sh $(ZIG_TARGET_ARM64)
 
 setup-cross-lib-armv6:
 	./scripts/setup-cross-compile-lib.sh $(ZIG_TARGET_ARMV6) $(ZIG_CPU_ARMV6)
+
+# ── Transferable bundles ─────────────────────────────────────────────────────
+
+HOST_PLATFORM := $(shell go env GOOS)-$(shell go env GOARCH)
+BUNDLE_STAGE := $(REPO_ROOT)/build/package-artifacts
+
+package:
+	mkdir -p "$(BUNDLE_STAGE)/$(HOST_PLATFORM)"
+	$(MAKE) build OUTPUT="$(BUNDLE_STAGE)/$(HOST_PLATFORM)/udb"
+	sh ./scripts/package.sh "$(BUNDLE_STAGE)/$(HOST_PLATFORM)/udb" "$(HOST_PLATFORM)"
+
+package-pi:
+	mkdir -p "$(BUNDLE_STAGE)/pi"
+	$(MAKE) build-pi OUTPUT="$(BUNDLE_STAGE)/pi/udb"
+	sh ./scripts/package.sh "$(BUNDLE_STAGE)/pi/udb-linux-arm64" linux-arm64
+
+package-pi-zero:
+	mkdir -p "$(BUNDLE_STAGE)/pi-zero"
+	$(MAKE) build-pi-zero OUTPUT="$(BUNDLE_STAGE)/pi-zero/udb"
+	sh ./scripts/package.sh "$(BUNDLE_STAGE)/pi-zero/udb-linux-armv6" linux-armv6
 
 # ── Utilities ─────────────────────────────────────────────────────────────────
 
@@ -107,9 +140,11 @@ tidy:
 fmt:
 	go fmt ./...
 
-vet:
-	go vet ./...
+vet: setup-lib
+	$(MATRIX_ENV) go vet ./...
 
 clean:
-	rm -f $(OUTPUT) $(OUTPUT)-linux-arm64 $(OUTPUT)-linux-armv6
+	rm -f $(OUTPUT) $(OUTPUT)-core $(OUTPUT)-display \
+		$(OUTPUT)-linux-arm64 $(OUTPUT)-linux-arm64-core $(OUTPUT)-linux-arm64-display \
+		$(OUTPUT)-linux-armv6 $(OUTPUT)-linux-armv6-core $(OUTPUT)-linux-armv6-display
 	rm -rf ./build/

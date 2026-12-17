@@ -1,8 +1,8 @@
-// HttpDisplay serves a live MJPEG stream over HTTP so any browser can view the
+// HttpDisplay serves a live PNG stream over HTTP so any browser can view the
 // display output in real time without refreshing. Useful for local development
 // on machines without LED hardware attached.
 
-package display
+package software
 
 import (
 	"bytes"
@@ -11,25 +11,23 @@ import (
 	"image/draw"
 	"image/png"
 	"log/slog"
+	"net"
 	"net/http"
 	"sync"
 
-	"github.com/benwiebe/udb-core/internal/config"
+	"github.com/benwiebe/udb-core/internal/display/device"
 	xdraw "golang.org/x/image/draw"
 )
-
-func init() {
-	register("http", driver{open: newHttpDisplay})
-}
 
 type HttpDisplay struct {
 	mu      sync.Mutex
 	clients map[chan []byte]struct{}
 	frame   []byte
 	scale   int
+	server  *http.Server
 }
 
-func newHttpDisplay(cfg config.DisplayConfig) (Display, error) {
+func OpenHTTP(cfg device.Config, _ bool) (device.Display, image.Point, error) {
 	scale := cfg.Scale
 	if scale <= 0 {
 		scale = 1
@@ -41,10 +39,19 @@ func newHttpDisplay(cfg config.DisplayConfig) (Display, error) {
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("/", d.streamHandler)
-	go http.ListenAndServe(":8080", mux)
+	listener, err := net.Listen("tcp", ":8080")
+	if err != nil {
+		return nil, image.Point{}, fmt.Errorf("open HTTP preview listener: %w", err)
+	}
+	d.server = &http.Server{Handler: mux}
+	go func() {
+		if err := d.server.Serve(listener); err != nil && err != http.ErrServerClosed {
+			slog.Error("HTTP display stream stopped", "err", err)
+		}
+	}()
 
 	slog.Info("HTTP display streaming", "url", "http://localhost:8080")
-	return d, nil
+	return d, image.Pt(cfg.Width, cfg.Height), nil
 }
 
 func (d *HttpDisplay) Render(img image.Image) error {
@@ -109,4 +116,8 @@ func (d *HttpDisplay) streamHandler(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (d *HttpDisplay) CloseDisplay() {}
+func (d *HttpDisplay) CloseDisplay() {
+	if d.server != nil {
+		_ = d.server.Close()
+	}
+}

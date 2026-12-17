@@ -1,4 +1,4 @@
-package display
+package software
 
 import (
 	"context"
@@ -9,52 +9,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/benwiebe/udb-core/internal/config"
+	"github.com/benwiebe/udb-core/internal/display"
+	"github.com/benwiebe/udb-core/internal/display/device"
 )
-
-// ── NewDisplay registry tests ─────────────────────────────────────────────────
-
-func TestNewDisplay_UnknownType(t *testing.T) {
-	_, err := NewDisplay(config.DisplayConfig{Type: "nonexistent", Width: 4, Height: 4})
-	if err == nil {
-		t.Fatal("expected error for unknown display type, got nil")
-	}
-}
-
-func TestNewDisplay_Stub(t *testing.T) {
-	d, err := NewDisplay(config.DisplayConfig{Type: "stub", Width: 4, Height: 4})
-	if err != nil {
-		t.Fatalf("unexpected error creating stub display: %v", err)
-	}
-	if d == nil {
-		t.Fatal("expected non-nil display")
-	}
-	d.CloseDisplay()
-}
-
-func TestNewScheduledDisplayPreparesBackendOnlyForSleep(t *testing.T) {
-	const name = "scheduled-display-test"
-	prepared := false
-	register(name, driver{
-		open: func(config.DisplayConfig) (Display, error) { return StubDisplay{}, nil },
-		prepareSleep: func() error {
-			prepared = true
-			return nil
-		},
-	})
-	t.Cleanup(func() { delete(registry, name) })
-
-	for _, sleep := range []bool{false, true} {
-		d, err := NewScheduledDisplay(config.DisplayConfig{Type: name, Width: 4, Height: 4}, sleep)
-		if err != nil {
-			t.Fatal(err)
-		}
-		d.CloseDisplay()
-		if prepared != sleep {
-			t.Fatalf("sleep=%v: backend preparation called=%v, want %v", sleep, prepared, sleep)
-		}
-	}
-}
 
 // ── StubDisplay tests ─────────────────────────────────────────────────────────
 
@@ -95,7 +52,7 @@ func (w cancelOnFlush) Flush() {
 
 func TestHttpDisplay_ClientConnectingDuringSleepReceivesFrame(t *testing.T) {
 	d := newTestHttpDisplay(1)
-	scheduled := blankingDisplay{Display: d, black: image.NewGray(image.Rect(0, 0, 4, 4))}
+	scheduled := display.WithSchedule(d, device.Config{Width: 4, Height: 4})
 	if err := scheduled.Sleep(); err != nil {
 		t.Fatal(err)
 	}

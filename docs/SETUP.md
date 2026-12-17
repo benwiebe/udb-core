@@ -42,9 +42,19 @@ cd udb-core
 GOWORK=off make build
 ```
 
-On Linux, `make build` clones and compiles [rpi-rgb-led-matrix](https://github.com/hzeller/rpi-rgb-led-matrix) and passes the CGo flags needed by the `hub75` backend. The checked-in [plugin imports](../plugin_imports.go) include Samples and Temporal, and `GOWORK=off` uses the published versions pinned in `go.mod`.
+On Linux, `make build` produces `udb`, `udb-core`, and `udb-display`. On macOS, it produces `udb` and `udb-display`. Keep the matched executables in the same directory and run `udb`. On Linux, the display worker builds against a pinned revision of [rpi-rgb-led-matrix](https://github.com/hzeller/rpi-rgb-led-matrix). Core contains the [compiled-in plugins](../cmd/udb-core/plugin_imports.go). `GOWORK=off` uses the published plugin versions pinned in `go.mod`.
 
-To cross-compile for 64-bit Raspberry Pi OS from another machine with Zig installed, use `GOWORK=off make build-pi`.
+### Transfer a build
+
+Use `zip` on the build machine and `unzip` on the target. Cross builds also require Zig.
+
+| Target | Build command | Archive in `build/packages/` |
+| --- | --- | --- |
+| 64-bit Raspberry Pi OS | `GOWORK=off make package-pi` | `udb-linux-arm64.zip` |
+| 32-bit Pi Zero or Pi Zero W | `GOWORK=off make package-pi-zero` | `udb-linux-armv6.zip` |
+| The build machine's platform | `GOWORK=off make package` | `udb-<os>-<arch>.zip` |
+
+Copy the archive to the target and extract it into a directory. The archive includes executables with their final names, an example configuration, and `START_HERE.txt`. Keep your existing `config.json` when upgrading. For a new install, use the supplied example. Cross-build targets `make build-pi` and `make build-pi-zero` also produce separate binaries if you need to inspect them individually.
 
 ### Custom plugin builds
 
@@ -72,11 +82,13 @@ cp config.json.example config.json
 
 Start UDB from the directory containing `config.json`. Run `sudo ./udb` on the Pi so the `hub75` backend can initialize the GPIO hardware. For an `http` preview, run `./udb`. Stop the program with `Ctrl+C`.
 
+Core runs under your normal account, including when Linux `udb` is invoked with `sudo`. It starts `udb-display` to run the selected output. HTTP and stub use ordinary user permissions. For HUB75, the Linux bootstrap can start the worker with hardware access. The worker gives up its startup privileges after opening the panel. The account running Core needs read access to `config.json`. When launching from an already-root shell, supply a non-root account with `./udb --run-as YOUR_USER`.
+
 With [weekly off-hours](CONFIGURATION.md#weekly-display-off-hours) enabled for HUB75, UDB raises its real-time priority limit at startup if needed. The standard `sudo ./udb` launch and the root-started service below both support this. If a service restricts UDB's ability to raise the limit, set `LimitRTPRIO=99` in the unit's `[Service]` section.
 
 ## Running as a Service
 
-To start UDB automatically on boot with HUB75 hardware, create a systemd service. The service starts as root for GPIO initialization. Set both paths to your checkout.
+To start UDB automatically on boot with HUB75 hardware, create a systemd service. Install the three Linux executables together in a root-owned directory and keep `config.json` in a working directory readable by the chosen runtime user. In the example, replace `pi` and the paths for your installation. The bootstrap starts as root for GPIO initialization and runs Core under the account given to `--run-as`.
 
 ```ini
 # /etc/systemd/system/udb.service
@@ -86,8 +98,9 @@ After=network.target
 
 [Service]
 Type=simple
-WorkingDirectory=/home/pi/udb-core
-ExecStart=/home/pi/udb-core/udb
+WorkingDirectory=/home/pi/udb-config
+ExecStart=/opt/udb/udb --run-as pi
+KillMode=mixed
 Restart=on-failure
 RestartSec=5
 

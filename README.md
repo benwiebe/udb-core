@@ -22,6 +22,8 @@ cp config.json.example config.json
 
 Adjust the panel dimensions and GPIO mapping for your hardware, then run `sudo ./udb` on the Pi. To preview in a browser, set `display.type` to `http`, run `./udb`, and open `http://localhost:8080`. See the [setup guide](docs/SETUP.md) for the native Pi Zero 2 W build and wiring instructions.
 
+Keep the built executables together and launch `udb`. Core runs under your normal account and uses `udb-display` for panel output or browser preview. To transfer a matched build to a 64-bit Pi, run `make package-pi` and copy the zip from `build/packages/`. See the [package instructions](docs/SETUP.md#transfer-a-build) for other targets.
+
 ## Configuration
 
 UDB reads `config.json` from the working directory. The [example config](config.json.example) rotates between a rainbow and a local clock and date.
