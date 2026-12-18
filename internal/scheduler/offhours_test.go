@@ -203,7 +203,7 @@ func TestDatasourceSleepWakeLeadAndDST(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got := hours.datasourceSleeping(at); got != tc.asleep {
+		if got := (powerState{schedule: hours}).datasourceSleeping(at); got != tc.asleep {
 			t.Errorf("%s: sleeping=%v, want %v", tc.at, got, tc.asleep)
 		}
 	}
@@ -212,7 +212,7 @@ func TestDatasourceSleepWakeLeadAndDST(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if dst.datasourceSleeping(at) {
+	if (powerState{schedule: dst}).datasourceSleeping(at) {
 		t.Error("datasources should wake before off-hours end near a DST transition")
 	}
 	fallBack := testOffHours(t, "America/Toronto", config.WeeklyWindowConfig{Start: "01:30", End: "02:00"})
@@ -220,7 +220,7 @@ func TestDatasourceSleepWakeLeadAndDST(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if fallBack.datasourceSleeping(at) {
+	if (powerState{schedule: fallBack}).datasourceSleeping(at) {
 		t.Error("datasources should wake before the clock repeats an awake interval")
 	}
 	springForward := testOffHours(t, "America/Toronto", config.WeeklyWindowConfig{Start: "01:30", End: "03:02"})
@@ -228,7 +228,7 @@ func TestDatasourceSleepWakeLeadAndDST(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if springForward.datasourceSleeping(at) {
+	if (powerState{schedule: springForward}).datasourceSleeping(at) {
 		t.Error("datasources should wake before off-hours end after the clock jumps forward")
 	}
 }
@@ -253,7 +253,7 @@ func TestDatasourcePowerStartsSleepingAndWakesBeforeDisplay(t *testing.T) {
 		d := &powerTestDatasource{}
 		ctx, cancel := context.WithCancel(context.Background())
 		defer cancel()
-		StartDatasourcePower(ctx, hours, map[string]types.Datasource{"test": d})
+		StartDatasourcePower(ctx, NewPowerController(hours), map[string]types.Datasource{"test": d})
 		time.Sleep(6 * time.Minute)
 		synctest.Wait()
 		want := []displayEvent{{"sleep", start}, {"awake", start.Add(5 * time.Minute)}}

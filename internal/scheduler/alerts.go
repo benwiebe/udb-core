@@ -25,7 +25,7 @@ type queuedAlert struct {
 type AlertQueue struct {
 	mu      sync.Mutex
 	active  context.Context
-	power   *PowerSchedule
+	power   *PowerController
 	routes  map[string]map[string][]plugins.AlertBoardEntry
 	pending []queuedAlert
 	ready   chan struct{}
@@ -74,7 +74,7 @@ func (q *AlertQueue) KeepStarted(sources map[string]types.Datasource) *AlertQueu
 	return q
 }
 
-func (q *AlertQueue) open(ctx context.Context, power *PowerSchedule) {
+func (q *AlertQueue) open(ctx context.Context, power *PowerController) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	q.active, q.power = ctx, power
@@ -93,7 +93,7 @@ func (q *AlertQueue) close() {
 
 // awake is called with mu held.
 func (q *AlertQueue) awake(now time.Time) bool {
-	return q.active != nil && q.active.Err() == nil && (q.power == nil || !q.power.isOff(now))
+	return q.active != nil && q.active.Err() == nil && !q.power.isOff(now)
 }
 
 func (q *AlertQueue) publish(source string, event types.AlertEvent) bool {
@@ -151,15 +151,15 @@ func (q *AlertQueue) next() (queuedAlert, bool) {
 	return next, true
 }
 
-func (r *boardRotation) runAlerts(ctx context.Context, power *PowerSchedule) bool {
+func (r *boardRotation) runAlerts(ctx context.Context) bool {
 	awake := func() bool {
-		return ctx.Err() == nil && (power == nil || !power.isOff(time.Now()))
+		return ctx.Err() == nil && !r.power.isOff(time.Now())
 	}
 	// Selection checks are suspended while an alert owns the display.
-	selectionChecks, alertChecks, reloadChecks := r.selectionChecks, r.alertChecks, r.reloadChecks
-	r.selectionChecks, r.alertChecks, r.reloadChecks, r.checkVisit = nil, nil, nil, awake
+	selectionChecks, alertChecks := r.selectionChecks, r.alertChecks
+	r.selectionChecks, r.alertChecks, r.checkVisit = nil, nil, awake
 	defer func() {
-		r.selectionChecks, r.alertChecks, r.reloadChecks, r.checkVisit = selectionChecks, alertChecks, reloadChecks, nil
+		r.selectionChecks, r.alertChecks, r.checkVisit = selectionChecks, alertChecks, nil
 	}()
 	shown := false
 	for queued, ok := r.alerts.next(); ok; queued, ok = r.alerts.next() {
@@ -193,7 +193,7 @@ func (r *boardRotation) runAlerts(ctx context.Context, power *PowerSchedule) boo
 			cancel()
 			shown = true
 		}
-		if r.reload.pending() {
+		if r.reload.rotationPending() {
 			break
 		}
 	}

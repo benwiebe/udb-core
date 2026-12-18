@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -19,12 +20,13 @@ const (
 	configPollInterval = 2 * time.Second
 )
 
-// WatchScheduling watches the file loaded at startup. It submits only live
-// scheduling changes, and keeps watching after a rejected edit.
-func (loader *ConfigLoader) WatchScheduling(ctx context.Context, submit func(SchedulingConfig, string) error) {
+// WatchSchedule watches the file loaded at startup and submits changes to the
+// scheduling and power management sections together.
+func (loader *ConfigLoader) WatchSchedule(ctx context.Context, submit func(SchedulingConfig, PowerManagementConfig, string) error) {
 	logger := slog.With("path", loader.configPath)
 	observed := loader.revision
 	scheduling := loader.fields["scheduling"]
+	power := loader.fields["power_management"]
 	lastReadError := ""
 	inspect := func() {
 		data, err := os.ReadFile(loader.configPath)
@@ -48,20 +50,27 @@ func (loader *ConfigLoader) WatchScheduling(ctx context.Context, submit func(Sch
 			editLogger.Warn("config reload rejected", "err", err)
 			return
 		}
-		if restart := loader.restartFields(candidate, fields); len(restart) > 0 {
+		if restart := loader.restartFields(fields); len(restart) > 0 {
 			editLogger.Info("config reload requires restart", "fields", restart)
 			return
 		}
-		if reflect.DeepEqual(fields["scheduling"], scheduling) || ctx.Err() != nil {
+		if ctx.Err() != nil || (reflect.DeepEqual(fields["scheduling"], scheduling) && reflect.DeepEqual(fields["power_management"], power)) {
 			return
 		}
-		if err := submit(candidate.Scheduling, revisionID); err != nil {
+		if err := submit(candidate.Scheduling, candidate.PowerManagement, revisionID); err != nil {
 			editLogger.Warn("config reload rejected", "err", err)
 			return
 		}
 		scheduling = fields["scheduling"]
+		power = fields["power_management"]
 	}
-	if err := watchFile(ctx, loader.configPath, inspect); err != nil {
+	err := watchFile(ctx, loader.configPath, inspect)
+	// kqueue enumerates children when opening a directory watch. An editor
+	// can rename a temporary file before the watcher gets to stat it.
+	if errors.Is(err, os.ErrNotExist) && ctx.Err() == nil {
+		err = watchFile(ctx, loader.configPath, inspect)
+	}
+	if err != nil && ctx.Err() == nil {
 		logger.Warn("config notifications unavailable, polling for changes", "err", err)
 		ticker := time.NewTicker(configPollInterval)
 		defer ticker.Stop()
@@ -77,17 +86,12 @@ func (loader *ConfigLoader) WatchScheduling(ctx context.Context, submit func(Sch
 	}
 }
 
-func (loader *ConfigLoader) restartFields(candidate *RootConfig, fields map[string]any) []string {
+func (loader *ConfigLoader) restartFields(fields map[string]any) []string {
 	var changed []string
-	for _, field := range []string{"display", "plugins", "datasources", "boards", "alert_boards", "power_management"} {
+	for _, field := range []string{"display", "plugins", "datasources", "boards", "alert_boards"} {
 		if !reflect.DeepEqual(loader.fields[field], fields[field]) {
 			changed = append(changed, field)
 		}
-	}
-	power := loader.config.PowerManagement
-	if (len(power.OffHours) != 0 || len(power.BrightnessSchedule) != 0) &&
-		candidate.Scheduling.Timezone != loader.config.Scheduling.Timezone {
-		changed = append(changed, "scheduling.timezone")
 	}
 	return changed
 }

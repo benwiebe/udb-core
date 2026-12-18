@@ -33,7 +33,7 @@ type startupResult struct {
 // RunWithSplash holds the splash during initialization, then runs the board rotation
 // on the same display. Initialization starts after the first splash render, or
 // immediately during off-hours. A fatal startup error ends the display loop.
-func RunWithSplash(ctx context.Context, d display.ScheduledDisplay, schedule *PowerSchedule, splash func(warning, hadError bool) image.Image, updates <-chan struct{}, plans *RotationUpdates, initialize func(plugins.StartupErrorReporter) (StartupRotation, error)) error {
+func RunWithSplash(ctx context.Context, d display.ScheduledDisplay, power *PowerController, splash func(warning, hadError bool) image.Image, updates <-chan struct{}, plans *ScheduleUpdates, initialize func(plugins.StartupErrorReporter) (StartupRotation, error)) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
@@ -42,6 +42,13 @@ func RunWithSplash(ctx context.Context, d display.ScheduledDisplay, schedule *Po
 	warnings := make(chan struct{}, 1)
 	ready := make(chan startupResult, 1)
 	done := make(chan struct{})
+	var reload *rotationReload
+	if plans != nil {
+		if power == nil {
+			power = NewPowerController(nil)
+		}
+		reload = &rotationReload{updates: plans, power: power}
+	}
 	var hadError atomic.Bool
 	splashFrame := func(warning bool) image.Image {
 		return splash(warning, hadError.Load())
@@ -49,12 +56,8 @@ func RunWithSplash(ctx context.Context, d display.ScheduledDisplay, schedule *Po
 	go func() {
 		defer close(done)
 		var result *startupResult
-		var reload *rotationReload
-		if plans != nil {
-			reload = &rotationReload{updates: plans}
-		}
-		runDisplaySchedule(ctx, d, schedule, reload, allowInitialization, func(active context.Context) {
-			r := newBoardRotation(active, d, schedule)
+		runDisplaySchedule(ctx, d, power, reload, allowInitialization, func(active context.Context) {
+			r := newBoardRotation(active, d, power)
 			defer r.stopBrightnessTimer()
 			if result == nil {
 				select {
@@ -80,7 +83,10 @@ func RunWithSplash(ctx context.Context, d display.ScheduledDisplay, schedule *Po
 			}
 			r.alerts = result.Alerts
 			r.reload = reload
-			r.run(active, result.Boards, result.Plan.playlists, schedule, result.Plan.overrides)
+			if reload != nil && reload.current == nil {
+				reload.current = &result.Plan
+			}
+			r.run(active, result.Boards, result.Plan.playlists, result.Plan.overrides)
 		})
 	}()
 

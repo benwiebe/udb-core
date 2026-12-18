@@ -12,30 +12,31 @@ import (
 
 const schedulingFactsInterval = time.Second
 
-func (r *boardRotation) runWithConditions(ctx context.Context, boards []plugins.BoardEntry, playlists *PlaylistSchedule, power *PowerSchedule, overrides *BoardOverrideSchedule) {
+func (r *boardRotation) runWithConditions(ctx context.Context, boards []plugins.BoardEntry, playlists *PlaylistSchedule, overrides *BoardOverrideSchedule) {
 	if r.alerts != nil {
-		r.alerts.open(ctx, power)
+		r.alerts.open(ctx, r.power)
 		defer r.alerts.close()
 		r.alertChecks = r.alerts.ready
 		defer func() { r.alertChecks = nil }()
 	}
 	r.reloadChecks = r.reload.notifications()
 	defer func() { r.reloadChecks = nil }()
-	for ctx.Err() == nil && (power == nil || !power.isOff(time.Now())) {
+	for ctx.Err() == nil && !r.power.isOff(time.Now()) {
 		if r.reload != nil {
 			r.reload.accept()
+			r.syncBrightness(ctx)
 			if plan := r.reload.current; plan != nil {
 				playlists, overrides = plan.playlists, plan.overrides
 			}
 		}
-		r.runPlan(ctx, boards, playlists, power, overrides)
-		if !r.reload.pending() {
+		r.runPlan(ctx, boards, playlists, overrides)
+		if !r.reload.rotationPending() {
 			return
 		}
 	}
 }
 
-func (r *boardRotation) runPlan(ctx context.Context, boards []plugins.BoardEntry, playlists *PlaylistSchedule, power *PowerSchedule, overrides *BoardOverrideSchedule) {
+func (r *boardRotation) runPlan(ctx context.Context, boards []plugins.BoardEntry, playlists *PlaylistSchedule, overrides *BoardOverrideSchedule) {
 	var sources []types.SchedulingDatasource
 	if overrides != nil {
 		sources = overrides.sources
@@ -82,11 +83,11 @@ func (r *boardRotation) runPlan(ctx context.Context, boards []plugins.BoardEntry
 
 	for ctx.Err() == nil {
 		now := time.Now()
-		if r.reload.pending() || (power != nil && power.isOff(now)) {
+		if r.reload.rotationPending() || r.power.isOff(now) {
 			return
 		}
 		if r.alerts != nil && r.alerts.hasPending(now) {
-			if r.runAlerts(ctx, power) {
+			if r.runAlerts(ctx) {
 				nextCheck = time.Time{}
 			}
 			continue
@@ -119,7 +120,7 @@ func (r *boardRotation) runPlan(ctx context.Context, boards []plugins.BoardEntry
 		visit, cancel := context.WithCancel(ctx)
 		r.checkVisit = func() bool {
 			now := time.Now()
-			if r.reload.pending() || (power != nil && power.isOff(now)) {
+			if r.reload.rotationPending() || r.power.isOff(now) {
 				cancel()
 				return false
 			}

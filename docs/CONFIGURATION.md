@@ -18,11 +18,11 @@ UDB reads `config.json` from the working directory.
 
 ## Editing while UDB runs
 
-Save changes to `config.json` while UDB is running. Playlist order, weekly windows, priorities, board order and duration overrides within playlists, `default_playlist`, and scheduling conditions and board overrides can all reload live. Use a default playlist to edit the all-day board order. A `scheduling.timezone` change can reload when there are no weekly off-hours or brightness windows.
+Save changes to `config.json` while UDB is running. The entire `scheduling` section reloads live, including playlists, conditions, board overrides, and the timezone. Use a default playlist to edit the all-day board order. The `power_management` section also reloads live. A timezone change updates playlist, off-hours, and brightness timing in the same save.
 
-An accepted edit cancels the current board visit after any in-progress render returns. The scheduler starts at the first eligible board in the playlist or override rotation selected at that time. Active alerts finish and queued alerts keep their order. During off-hours, UDB takes the new schedule for the next wake.
+A rotation edit cancels the current board visit after any in-progress render returns. The scheduler starts at the first eligible board in the playlist or override rotation selected at that time. Active alerts finish and queued alerts keep their order. A power-only edit preserves the current visit while the display stays awake. If off-hours now cover the current time, the display sleeps. Removing the active off-hours window wakes the display when no other window covers that time.
 
-Check the UDB log for `config reload applied`. `config reload queued` means the scheduler is waiting to take the change. If the file is incomplete, missing, or invalid, UDB keeps the running schedule and tries again on the next save. Changes to `display`, `plugins`, `datasources`, `boards`, `alert_boards`, or `power_management` require a restart. The `config reload requires restart` log names the affected sections. If one save includes both live changes and restart-required changes, the whole save waits for restart.
+Check the UDB log for `config reload applied`. `config reload queued` means the scheduler is waiting to take the change. If the file is incomplete, missing, or invalid, UDB keeps the running schedule and tries again on the next save. Changes to `display`, `plugins`, `datasources`, `boards`, or `alert_boards` require a restart. The `config reload requires restart` log names the affected sections. If one save includes both live changes and restart-required changes, the whole save waits for restart.
 
 ---
 
@@ -88,7 +88,7 @@ Development example with pixel scale:
 
 ## Weekly display off-hours
 
-Add `power_management.off_hours` to put the display to sleep on a weekly schedule. UDB reads this schedule at startup. An empty `off_hours` list or an omitted section leaves the display on around the clock.
+Add `power_management.off_hours` to put the display to sleep on a weekly schedule. UDB reevaluates the schedule on save. An empty `off_hours` list or an omitted section leaves the display on around the clock.
 
 ```json
 {
@@ -109,7 +109,7 @@ Add `power_management.off_hours` to put the display to sleep on a weekly schedul
 - `days` names the days the window starts, using `sun`, `mon`, `tue`, `wed`, `thu`, `fri`, and `sat`. Omit `days` for a daily window. An `end` earlier than `start` falls on the next day.
 - The display sleeps whenever any window matches. Rules follow the local clock through daylight saving transitions, matching both occurrences of a repeated minute and skipping nonexistent minutes.
 
-During off-hours, UDB pauses board rendering. Sleep-aware datasources reduce background polling; UDB returns them to normal activity five minutes before the display wakes. Short off-hours ending within five minutes do not throttle them. Other datasources remain active as usual. HUB75 closes the matrix and stops its native refresh thread. UDB raises the real-time priority limit before the driver drops privileges so a new refresh thread can start on wake. The HTTP preview shows a black frame during sleep. On wake, the rotation starts again at the first board.
+During off-hours, UDB pauses board rendering. Sleep-aware datasources reduce background polling and return to normal activity five minutes before a scheduled wake, or immediately when the panel wakes early. Short off-hours ending within five minutes leave datasource polling at its normal rate. HUB75 closes the matrix and stops its native refresh thread. The worker prepares its real-time priority limit on every startup so it can start a new refresh thread on wake. The HTTP preview shows a black frame during sleep. On wake, the rotation starts again at the first board.
 
 ## Weekly brightness schedule
 

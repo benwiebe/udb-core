@@ -16,7 +16,7 @@ import (
 // Driver opens a display and reports its actual dimensions. An elevated driver
 // prepares the device resources it will need after the worker drops privileges.
 type Driver struct {
-	Open            func(cfg device.Config, prepareSleep bool) (device.Display, image.Point, error)
+	Open            func(cfg device.Config) (device.Display, image.Point, error)
 	ElevatedStartup bool
 }
 
@@ -68,7 +68,7 @@ func Serve(conn net.Conn, drivers Registry, elevated bool, ready func() error) e
 	if elevated && !driver.ElevatedStartup {
 		return failOpen(conn, fmt.Errorf("display %q does not accept elevated startup", req.Display.Type))
 	}
-	d, size, err := driver.Open(req.Display, req.PrepareSleep)
+	d, size, err := driver.Open(req.Display)
 	if err != nil {
 		return failOpen(conn, err)
 	}

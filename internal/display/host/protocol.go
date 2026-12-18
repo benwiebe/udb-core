@@ -17,7 +17,7 @@ import (
 const (
 	socketFD         = 3
 	CoreArgument     = "--internal-display-socket"
-	Version          = 2
+	Version          = 3
 	maxPixels        = 1024 * 1024
 	maxControl       = 4096
 	startupTimeout   = 15 * time.Second
@@ -69,9 +69,8 @@ const (
 )
 
 type openRequest struct {
-	Version      int
-	Display      device.Config
-	PrepareSleep bool
+	Version int
+	Display device.Config
 }
 
 type capabilities struct {

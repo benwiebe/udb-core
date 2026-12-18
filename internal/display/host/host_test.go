@@ -50,16 +50,13 @@ func serveTest(t *testing.T, drivers Registry, ready func() error) (net.Conn, <-
 func TestFrameAndOptionalCapabilities(t *testing.T) {
 	for _, full := range []bool{false, true} {
 		driver := &poweredDriver{}
-		conn, done := serveTest(t, Registry{"test": {Open: func(_ device.Config, sleep bool) (device.Display, image.Point, error) {
-			if sleep != full {
-				return nil, image.Point{}, errors.New("incorrect startup power settings")
-			}
+		conn, done := serveTest(t, Registry{"test": {Open: func(device.Config) (device.Display, image.Point, error) {
 			if full {
 				return driver, image.Pt(2, 1), nil
 			}
 			return &driver.testDriver, image.Pt(2, 1), nil
 		}}}, func() error { return nil })
-		d, err := Open(conn, cfg, full, nil)
+		d, err := Open(conn, cfg, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -97,13 +94,13 @@ func TestFrameAndOptionalCapabilities(t *testing.T) {
 }
 
 func TestOpenFailureDoesNotReportReadiness(t *testing.T) {
-	conn, done := serveTest(t, Registry{"test": {Open: func(device.Config, bool) (device.Display, image.Point, error) {
+	conn, done := serveTest(t, Registry{"test": {Open: func(device.Config) (device.Display, image.Point, error) {
 		return nil, image.Point{}, errors.New("GPIO unavailable")
 	}}}, func() error {
 		t.Error("driver reported ready after open failed")
 		return nil
 	})
-	if _, err := Open(conn, cfg, false, nil); err == nil || !strings.Contains(err.Error(), "GPIO unavailable") {
+	if _, err := Open(conn, cfg, nil); err == nil || !strings.Contains(err.Error(), "GPIO unavailable") {
 		t.Fatalf("missing driver error: %v", err)
 	}
 	if err := <-done; err == nil {
@@ -113,10 +110,10 @@ func TestOpenFailureDoesNotReportReadiness(t *testing.T) {
 
 func TestDisconnectClosesDisplay(t *testing.T) {
 	driver := &testDriver{}
-	conn, done := serveTest(t, Registry{"test": {Open: func(device.Config, bool) (device.Display, image.Point, error) {
+	conn, done := serveTest(t, Registry{"test": {Open: func(device.Config) (device.Display, image.Point, error) {
 		return driver, image.Pt(2, 1), nil
 	}}}, func() error { return nil })
-	if _, err := Open(conn, cfg, false, nil); err != nil {
+	if _, err := Open(conn, cfg, nil); err != nil {
 		t.Fatal(err)
 	}
 	conn.Close()
@@ -134,7 +131,7 @@ func TestTransportTimeoutIsFatal(t *testing.T) {
 		release := make(chan struct{})
 		done := make(chan error, 1)
 		go func() {
-			done <- Serve(server, Registry{"test": {Open: func(device.Config, bool) (device.Display, image.Point, error) {
+			done <- Serve(server, Registry{"test": {Open: func(device.Config) (device.Display, image.Point, error) {
 				return &blockedDriver{stalled: stalled, release: release}, image.Pt(2, 1), nil
 			}}}, false, func() error { return nil })
 		}()
@@ -143,7 +140,7 @@ func TestTransportTimeoutIsFatal(t *testing.T) {
 			<-done
 		}()
 		var fatal error
-		d, err := Open(core, cfg, false, func(err error) { fatal = err })
+		d, err := Open(core, cfg, func(err error) { fatal = err })
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -207,7 +204,7 @@ func TestWorkerPermissionCheckPrecedesDriverOpen(t *testing.T) {
 			go func() {
 				done <- Serve(worker, Registry{"test": {
 					ElevatedStartup: tc.required,
-					Open: func(device.Config, bool) (device.Display, image.Point, error) {
+					Open: func(device.Config) (device.Display, image.Point, error) {
 						t.Error("driver opened with the wrong startup permissions")
 						return nil, image.Point{}, errors.New("unexpected open")
 					},
@@ -216,7 +213,7 @@ func TestWorkerPermissionCheckPrecedesDriverOpen(t *testing.T) {
 					return nil
 				})
 			}()
-			_, err := Open(core, cfg, false, nil)
+			_, err := Open(core, cfg, nil)
 			if err == nil || errors.Is(err, ErrNeedsElevation) != tc.required {
 				t.Fatalf("unexpected reply for mismatched startup permissions: %v", err)
 			}

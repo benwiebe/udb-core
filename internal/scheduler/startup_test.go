@@ -89,7 +89,7 @@ func TestRunWithSplashKeepsDisplayBlankOnFatalErrorDuringOffHours(t *testing.T) 
 		schedule := testOffHours(t, "UTC", config.WeeklyWindowConfig{Start: "00:00", End: "00:01"})
 		d := &startupTestDisplay{}
 		splash := image.NewRGBA(image.Rect(0, 0, 64, 32))
-		err := RunWithSplash(context.Background(), d, schedule, func(bool, bool) image.Image { return splash }, nil, nil, func(plugins.StartupErrorReporter) (StartupRotation, error) {
+		err := RunWithSplash(context.Background(), d, NewPowerController(schedule), func(bool, bool) image.Image { return splash }, nil, nil, func(plugins.StartupErrorReporter) (StartupRotation, error) {
 			return StartupRotation{}, nil
 		})
 		if err == nil {
@@ -122,7 +122,7 @@ func TestRunWithSplashContinuesThroughOffHours(t *testing.T) {
 		const loadingTime = 150 * time.Second
 		ctx, cancel := context.WithTimeout(context.Background(), loadingTime+time.Second)
 		defer cancel()
-		err = RunWithSplash(ctx, d, schedule, func(bool, bool) image.Image { return image.NewRGBA(image.Rect(0, 0, 64, 32)) }, nil, nil, func(plugins.StartupErrorReporter) (StartupRotation, error) {
+		err = RunWithSplash(ctx, d, NewPowerController(schedule), func(bool, bool) image.Image { return image.NewRGBA(image.Rect(0, 0, 64, 32)) }, nil, nil, func(plugins.StartupErrorReporter) (StartupRotation, error) {
 			time.Sleep(loadingTime)
 			return StartupRotation{Boards: []plugins.BoardEntry{makeEntry(&fakeStaticBoard{}, 600)}}, nil
 		})
@@ -149,7 +149,7 @@ func TestRunWithSplashInitializesDuringOffHours(t *testing.T) {
 		d := &startupTestDisplay{}
 		ctx, cancel := context.WithTimeout(context.Background(), time.Minute+time.Second)
 		defer cancel()
-		err := RunWithSplash(ctx, d, schedule, func(bool, bool) image.Image { return image.NewRGBA(image.Rect(0, 0, 64, 32)) }, nil, nil, func(plugins.StartupErrorReporter) (StartupRotation, error) {
+		err := RunWithSplash(ctx, d, NewPowerController(schedule), func(bool, bool) image.Image { return image.NewRGBA(image.Rect(0, 0, 64, 32)) }, nil, nil, func(plugins.StartupErrorReporter) (StartupRotation, error) {
 			time.Sleep(30 * time.Second)
 			return StartupRotation{Boards: []plugins.BoardEntry{makeEntry(&fakeStaticBoard{}, 600)}}, nil
 		})

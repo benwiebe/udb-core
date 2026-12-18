@@ -18,7 +18,7 @@ func (logs reloadLogs) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-func TestWatchSchedulingRecoversAndAppliesAtomicSaves(t *testing.T) {
+func TestWatchScheduleRecoversAndAppliesAtomicSaves(t *testing.T) {
 	logs := make(reloadLogs, 32)
 	previous := slog.Default()
 	slog.SetDefault(slog.New(slog.NewTextHandler(logs, nil)))
@@ -42,12 +42,16 @@ func TestWatchSchedulingRecoversAndAppliesAtomicSaves(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	edits := make(chan string, 32)
+	type edit struct {
+		cfg   SchedulingConfig
+		power PowerManagementConfig
+	}
+	edits := make(chan edit, 32)
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		loader.WatchScheduling(ctx, func(cfg SchedulingConfig, _ string) error {
-			edits <- cfg.DefaultPlaylist
+		loader.WatchSchedule(ctx, func(cfg SchedulingConfig, power PowerManagementConfig, _ string) error {
+			edits <- edit{cfg, power}
 			if cfg.DefaultPlaylist == "invalid" {
 				return errors.New("unknown playlist")
 			}
@@ -58,15 +62,17 @@ func TestWatchSchedulingRecoversAndAppliesAtomicSaves(t *testing.T) {
 		cancel()
 		<-done
 	}()
-	assertEdit := func(want string) {
+	assertEdit := func(want string) edit {
 		t.Helper()
 		select {
 		case got := <-edits:
-			if got != want {
-				t.Fatalf("submitted playlist %q, want %q", got, want)
+			if got.cfg.DefaultPlaylist != want {
+				t.Fatalf("submitted playlist %q, want %q", got.cfg.DefaultPlaylist, want)
 			}
+			return got
 		case <-ctx.Done():
 			t.Fatalf("timed out waiting for playlist %q", want)
+			return edit{}
 		}
 	}
 	assertLog := func(want string) {
@@ -101,7 +107,7 @@ func TestWatchSchedulingRecoversAndAppliesAtomicSaves(t *testing.T) {
 	save(first + "\n")
 	select {
 	case duplicate := <-edits:
-		t.Fatalf("submitted duplicate schedule %q", duplicate)
+		t.Fatalf("submitted duplicate schedule %+v", duplicate)
 	case <-time.After(2 * configDebounce):
 	}
 	// Removing scheduling is also a live edit and reverts to the board rotation.
@@ -109,28 +115,16 @@ func TestWatchSchedulingRecoversAndAppliesAtomicSaves(t *testing.T) {
 	assertEdit("")
 	select {
 	case extra := <-edits:
-		t.Fatalf("unexpected submission after recovery: %q", extra)
+		t.Fatalf("unexpected submission after recovery: %+v", extra)
 	default:
 	}
-}
-
-func TestTimezoneReloadRequiresRestartWithPowerWindows(t *testing.T) {
-	for _, power := range []string{
-		`{"off_hours":[{"start":"09:00","end":"10:00"}]}`,
-		`{"brightness_schedule":[{"start":"09:00","end":"10:00","brightness":30}]}`,
-	} {
-		initial := `{"scheduling":{"timezone":"UTC"},"power_management":` + power + `}`
-		startup, fields, err := parseConfig([]byte(initial))
-		if err != nil {
-			t.Fatal(err)
-		}
-		loader := ConfigLoader{config: startup, fields: fields}
-		candidate, fields, err := parseConfig([]byte(strings.Replace(initial, "UTC", "America/Toronto", 1)))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if got := loader.restartFields(candidate, fields); len(got) != 1 || got[0] != "scheduling.timezone" {
-			t.Fatalf("restart fields for %s = %v", power, got)
-		}
+	const withPower = `{"display":{"width":64},"boards":[{"id":"clock","config":{"a":1,"b":2}}],"power_management":{"off_hours":[{"start":"10:00","end":"18:00"}]}}`
+	save(withPower)
+	if got := assertEdit(""); len(got.power.OffHours) != 1 || got.power.OffHours[0].End != "18:00" || got.cfg.Timezone != "" {
+		t.Fatal("power-only edit was not forwarded")
+	}
+	save(strings.Replace(withPower, `"power_management":`, `"scheduling":{"timezone":"America/Toronto"},"power_management":`, 1))
+	if got := assertEdit(""); len(got.power.OffHours) != 1 || got.power.OffHours[0].End != "18:00" || got.cfg.Timezone != "America/Toronto" {
+		t.Fatal("timezone edit was not forwarded with the active power windows")
 	}
 }

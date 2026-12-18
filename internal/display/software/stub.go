@@ -13,7 +13,7 @@ import (
 
 type StubDisplay struct{}
 
-func OpenStub(cfg device.Config, _ bool) (device.Display, image.Point, error) {
+func OpenStub(cfg device.Config) (device.Display, image.Point, error) {
 	slog.Info("stub display initialized", "width", cfg.Width, "height", cfg.Height)
 	return StubDisplay{}, image.Pt(cfg.Width, cfg.Height), nil
 }

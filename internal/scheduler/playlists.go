@@ -71,7 +71,7 @@ func (c *ScheduleCompiler) Compile(scheduling config.SchedulingConfig, reloading
 	if overrides != nil {
 		overrides.sources = sources.providers
 	}
-	return RotationPlan{playlists: playlists, overrides: overrides}, nil
+	return RotationPlan{playlists: playlists, overrides: overrides, config: scheduling}, nil
 }
 
 // NewPlaylistSchedule resolves playlist references against initialized boards.

@@ -84,7 +84,7 @@ Start UDB from the directory containing `config.json`. Run `sudo ./udb` on the P
 
 Core runs under your normal account, including when Linux `udb` is invoked with `sudo`. It starts `udb-display` to run the selected output. HTTP and stub use ordinary user permissions. For HUB75, the Linux bootstrap can start the worker with hardware access. The worker gives up its startup privileges after opening the panel. The account running Core needs read access to `config.json`. When launching from an already-root shell, supply a non-root account with `./udb --run-as YOUR_USER`.
 
-With [weekly off-hours](CONFIGURATION.md#weekly-display-off-hours) enabled for HUB75, UDB raises its real-time priority limit at startup if needed. The standard `sudo ./udb` launch and the root-started service below both support this. If a service restricts UDB's ability to raise the limit, set `LimitRTPRIO=99` in the unit's `[Service]` section.
+The HUB75 worker raises its real-time priority limit at startup if needed so it can wake after a sleep, including when off-hours are first enabled by a live config edit. The standard `sudo ./udb` launch and the root-started service below both support this. If a service restricts UDB's ability to raise the limit, set `LimitRTPRIO=99` in the unit's `[Service]` section.
 
 ## Running as a Service
 

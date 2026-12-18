@@ -176,7 +176,7 @@ func TestGameOverridesAlternateAndReturnToCurrentPlaylist(t *testing.T) {
 		}
 		ctx, cancel := context.WithCancel(context.Background())
 		defer cancel()
-		go newBoardRotation(ctx, &fakeDisplay{}, nil).runWithConditions(ctx, boards, playlists, nil, overrides)
+		go newBoardRotation(ctx, &fakeDisplay{}, nil).runWithConditions(ctx, boards, playlists, overrides)
 		synctest.Wait()
 		time.Sleep(100 * time.Millisecond)
 		sensFeed.setFact("phase", types.SchedulingFact{Value: "live", ValidUntil: start.Add(3 * time.Minute)})
@@ -243,8 +243,9 @@ func TestBoardOverrideYieldsToOffHoursAndRechecksOnWake(t *testing.T) {
 		done := make(chan struct{})
 		go func() {
 			defer close(done)
-			runDisplaySchedule(ctx, d, hours, nil, nil, func(active context.Context) {
-				newBoardRotation(active, d, hours).runWithConditions(active, boards, nil, hours, overrides)
+			power := NewPowerController(hours)
+			runDisplaySchedule(ctx, d, power, nil, nil, func(active context.Context) {
+				newBoardRotation(active, d, power).runWithConditions(active, boards, nil, overrides)
 			})
 		}()
 		time.Sleep(90 * time.Second)

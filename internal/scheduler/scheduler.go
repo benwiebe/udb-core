@@ -16,22 +16,16 @@ func Run(ctx context.Context, d display.Display, boards []plugins.BoardEntry, pl
 	runRotation(ctx, d, boards, playlists, nil)
 }
 
-func runRotation(ctx context.Context, d display.Display, boards []plugins.BoardEntry, playlists *PlaylistSchedule, schedule *PowerSchedule) {
-	r := newBoardRotation(ctx, d, schedule)
+func runRotation(ctx context.Context, d display.Display, boards []plugins.BoardEntry, playlists *PlaylistSchedule, power *PowerController) {
+	r := newBoardRotation(ctx, d, power)
 	defer r.stopBrightnessTimer()
-	r.run(ctx, boards, playlists, schedule, nil)
+	r.run(ctx, boards, playlists, nil)
 }
 
-func newBoardRotation(ctx context.Context, d display.Display, schedule *PowerSchedule) *boardRotation {
-	r := &boardRotation{display: d}
-	if setter, ok := d.(display.BrightnessSetter); ok && schedule != nil && schedule.brightness != nil && ctx.Err() == nil {
-		now := time.Now().In(schedule.location)
-		r.schedule = schedule
-		r.brightness = setter
-		r.brightnessTimer = time.NewTimer(untilNextScheduleCheck(now))
-		r.brightnessChecks = r.brightnessTimer.C
-		r.setBrightness(now)
-	}
+func newBoardRotation(ctx context.Context, d display.Display, power *PowerController) *boardRotation {
+	setter, _ := d.(display.BrightnessSetter)
+	r := &boardRotation{display: d, power: power, brightness: setter}
+	r.syncBrightness(ctx)
 	return r
 }
 
@@ -41,9 +35,9 @@ func (r *boardRotation) stopBrightnessTimer() {
 	}
 }
 
-func (r *boardRotation) run(ctx context.Context, boards []plugins.BoardEntry, playlists *PlaylistSchedule, schedule *PowerSchedule, overrides *BoardOverrideSchedule) {
+func (r *boardRotation) run(ctx context.Context, boards []plugins.BoardEntry, playlists *PlaylistSchedule, overrides *BoardOverrideSchedule) {
 	if r.reload != nil || r.alerts != nil || overrides != nil || (playlists != nil && playlists.conditional) {
-		r.runWithConditions(ctx, boards, playlists, schedule, overrides)
+		r.runWithConditions(ctx, boards, playlists, overrides)
 		return
 	}
 	r.playlists = playlists
@@ -53,7 +47,7 @@ func (r *boardRotation) run(ctx context.Context, boards []plugins.BoardEntry, pl
 	}
 	for ctx.Err() == nil {
 		now := time.Now()
-		if schedule != nil && schedule.isOff(now) {
+		if r.power.isOff(now) {
 			return
 		}
 		active := playlists.at(now)
@@ -71,21 +65,21 @@ func (r *boardRotation) run(ctx context.Context, boards []plugins.BoardEntry, pl
 // RunScheduled starts a new rotation on each wake and suspends rendering
 // before closing the display. The caller owns final display shutdown.
 func RunScheduled(ctx context.Context, d display.ScheduledDisplay, boards []plugins.BoardEntry, playlists *PlaylistSchedule, schedule *PowerSchedule) {
-	runDisplaySchedule(ctx, d, schedule, nil, nil, func(active context.Context) {
-		runRotation(active, d, boards, playlists, schedule)
+	power := NewPowerController(schedule)
+	runDisplaySchedule(ctx, d, power, nil, nil, func(active context.Context) {
+		runRotation(active, d, boards, playlists, power)
 	})
 }
 
-func runDisplaySchedule(ctx context.Context, d display.ScheduledDisplay, schedule *PowerSchedule, reload *rotationReload, onOffHours func(), run func(context.Context)) {
-	if schedule == nil || !schedule.HasOffHours() {
+func runDisplaySchedule(ctx context.Context, d display.ScheduledDisplay, power *PowerController, reload *rotationReload, onOffHours func(), run func(context.Context)) {
+	if power == nil {
 		run(ctx)
 		return
 	}
-
 	awake := true
 	for ctx.Err() == nil {
-		if schedule.isOff(time.Now()) {
-			reload.accept()
+		reload.accept()
+		if power.isOff(time.Now()) {
 			if onOffHours != nil {
 				onOffHours()
 			}
@@ -96,9 +90,9 @@ func runDisplaySchedule(ctx context.Context, d display.ScheduledDisplay, schedul
 					continue
 				}
 				awake = false
-				slog.Info("display asleep for scheduled off-hours")
+				slog.Info("display asleep")
 			}
-			schedule.waitForOffHoursChange(ctx, true, reload)
+			power.waitForChange(ctx, true, reload)
 			continue
 		}
 		if !awake {
@@ -108,13 +102,13 @@ func runDisplaySchedule(ctx context.Context, d display.ScheduledDisplay, schedul
 				continue
 			}
 			awake = true
-			slog.Info("display woke after scheduled off-hours")
+			slog.Info("display woke")
 			continue
 		}
 
 		active, cancel := context.WithCancel(ctx)
 		go func() {
-			schedule.waitForOffHoursChange(active, false, nil)
+			power.waitForChange(active, false, nil)
 			cancel()
 		}()
 		run(active)
@@ -127,6 +121,7 @@ type boardRotation struct {
 	blank            image.Image
 	playlists        *PlaylistSchedule
 	activePlaylist   *playlist
+	power            *PowerController
 	schedule         *PowerSchedule
 	brightness       display.BrightnessSetter
 	brightnessTimer  *time.Timer
@@ -231,6 +226,9 @@ func (r *boardRotation) runDynamic(ctx context.Context, boardID string, duration
 }
 
 func (r *boardRotation) render(ctx context.Context, img image.Image, boardID string) {
+	if r.reload.acceptPowerOnly() {
+		r.syncBrightness(ctx)
+	}
 	if ctx.Err() != nil || (r.playlists != nil && r.playlists.at(time.Now()) != r.activePlaylist) ||
 		(r.checkVisit != nil && !r.checkVisit()) {
 		return
@@ -268,6 +266,9 @@ func (r *boardRotation) holdFrame(ctx context.Context, deadline <-chan time.Time
 				return
 			}
 		case <-r.reloadChecks:
+			if r.reload.acceptPowerOnly() && r.syncBrightness(ctx) {
+				redraw()
+			}
 			if r.checkVisit != nil && !r.checkVisit() {
 				return
 			}
@@ -289,8 +290,30 @@ func (r *boardRotation) checkBrightness() bool {
 	return r.setBrightness(now)
 }
 
+func (r *boardRotation) syncBrightness(ctx context.Context) bool {
+	if r.brightness == nil || ctx.Err() != nil {
+		return false
+	}
+	state, _ := r.power.snapshot()
+	r.schedule = state.schedule
+	now := time.Now()
+	if r.schedule != nil && r.schedule.brightness != nil {
+		delay := untilNextScheduleCheck(now.In(r.schedule.location))
+		if r.brightnessTimer == nil {
+			r.brightnessTimer = time.NewTimer(delay)
+			r.brightnessChecks = r.brightnessTimer.C
+		} else {
+			r.brightnessTimer.Reset(delay)
+		}
+		return r.setBrightness(now)
+	}
+	r.stopBrightnessTimer()
+	r.brightnessTimer, r.brightnessChecks = nil, nil
+	return r.brightnessLevel != 0 && r.setBrightness(now)
+}
+
 func (r *boardRotation) setBrightness(now time.Time) bool {
-	if r.schedule.isOff(now) {
+	if r.power.isOff(now) {
 		return false
 	}
 	level := r.schedule.brightnessAt(now)

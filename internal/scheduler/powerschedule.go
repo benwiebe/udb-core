@@ -23,16 +23,11 @@ type PowerSchedule struct {
 }
 
 // NewPowerSchedule validates the timezone and the weekly display settings.
-// A nil schedule means no display windows were configured.
 func NewPowerSchedule(scheduling config.SchedulingConfig, power config.PowerManagementConfig, defaultBrightness int) (*PowerSchedule, error) {
 	location, err := scheduleLocation(scheduling.Timezone)
 	if err != nil {
 		return nil, err
 	}
-	if len(power.OffHours) == 0 && len(power.BrightnessSchedule) == 0 {
-		return nil, nil
-	}
-
 	if defaultBrightness <= 0 {
 		defaultBrightness = 100
 	}
@@ -66,7 +61,7 @@ func NewPowerSchedule(scheduling config.SchedulingConfig, power config.PowerMana
 }
 
 // HasOffHours reports whether the display can be closed by the schedule.
-func (s *PowerSchedule) HasOffHours() bool { return s.offHours != nil }
+func (s *PowerSchedule) HasOffHours() bool { return s != nil && s.offHours != nil }
 
 func eachWindowMinute(window config.WeeklyWindowConfig, visit func(int)) error {
 	start, err := parseMinute(window.Start)
@@ -127,31 +122,49 @@ func minuteOfWeek(local time.Time) int {
 }
 
 func (s *PowerSchedule) isOff(now time.Time) bool {
-	return s.offHours != nil && s.offHours[minuteOfWeek(now.In(s.location))]
+	return s.HasOffHours() && s.offHours[minuteOfWeek(now.In(s.location))]
 }
 
 func (s *PowerSchedule) brightnessAt(now time.Time) int {
-	if level := s.brightness[minuteOfWeek(now.In(s.location))]; level != 0 {
-		return int(level)
+	if s == nil {
+		return 100
+	}
+	if s.brightness != nil {
+		if level := s.brightness[minuteOfWeek(now.In(s.location))]; level != 0 {
+			return int(level)
+		}
 	}
 	return s.defaultBrightness
 }
 
-func (s *PowerSchedule) waitForOffHoursChange(ctx context.Context, off bool, reload *rotationReload) {
-	for ctx.Err() == nil {
-		now := time.Now().In(s.location)
-		if s.isOff(now) != off {
-			return
-		}
-		timer := time.NewTimer(untilNextScheduleCheck(now))
-		select {
-		case <-ctx.Done():
-		case <-timer.C:
-		case <-reload.notifications():
-			reload.accept()
-		}
-		timer.Stop()
+func (s *PowerSchedule) sameOffHours(other *PowerSchedule) bool {
+	if !s.HasOffHours() || !other.HasOffHours() {
+		return s.HasOffHours() == other.HasOffHours()
 	}
+	return s.location.String() == other.location.String() && *s.offHours == *other.offHours
+}
+
+// Follow the real clock so a weekly boundary skipped by daylight saving can
+// be found in the next week. Always-on and always-off schedules have no edge.
+func (s *PowerSchedule) nextTransition(now, deadline time.Time) time.Time {
+	if !s.HasOffHours() {
+		return deadline
+	}
+	off := s.isOff(now)
+	if !slices.Contains(s.offHours[:], !off) {
+		return deadline
+	}
+	end := now.Add(15 * 24 * time.Hour)
+	if !deadline.IsZero() && deadline.Before(end) {
+		end = deadline
+	}
+	for now.Before(end) {
+		now = now.Add(untilNextScheduleCheck(now.In(s.location)))
+		if !now.After(end) && s.isOff(now) != off {
+			return now
+		}
+	}
+	return deadline
 }
 
 // Recheck at each wall-clock minute or timezone transition. A bounded wait

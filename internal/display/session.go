@@ -17,7 +17,7 @@ import (
 
 // OpenSession opens the selected output in udb-display. The bootstrap socket
 // can authorize one elevated startup if the ordinary worker requests it.
-func OpenSession(ctx context.Context, cfg device.Config, sleep bool, bootstrap net.Conn, fatal func(error)) (ScheduledDisplay, func(), error) {
+func OpenSession(ctx context.Context, cfg device.Config, bootstrap net.Conn, fatal func(error)) (ScheduledDisplay, func(), error) {
 	cfg.Type = Type(cfg.Type)
 	self, err := os.Executable()
 	if err != nil {
@@ -28,7 +28,7 @@ func OpenSession(ctx context.Context, cfg device.Config, sleep bool, bootstrap n
 	if err != nil {
 		return nil, nil, err
 	}
-	d, err := openWorker(ctx, conn, cfg, sleep, fatal)
+	d, err := openWorker(ctx, conn, cfg, fatal)
 	if err == nil {
 		if bootstrap != nil {
 			bootstrap.Close()
@@ -47,17 +47,17 @@ func OpenSession(ctx context.Context, cfg device.Config, sleep bool, bootstrap n
 	if err := host.RequestWorker(bootstrap); err != nil {
 		return nil, nil, fmt.Errorf("request elevated display worker: %w", err)
 	}
-	d, err = openWorker(ctx, bootstrap, cfg, sleep, fatal)
+	d, err = openWorker(ctx, bootstrap, cfg, fatal)
 	if err != nil {
 		return nil, nil, err
 	}
 	return WithSchedule(d, cfg), d.CloseDisplay, nil
 }
 
-func openWorker(ctx context.Context, conn net.Conn, cfg device.Config, sleep bool, fatal func(error)) (Display, error) {
+func openWorker(ctx context.Context, conn net.Conn, cfg device.Config, fatal func(error)) (Display, error) {
 	stop := context.AfterFunc(ctx, func() { conn.Close() })
 	defer stop()
-	return host.Open(conn, cfg, sleep, fatal)
+	return host.Open(conn, cfg, fatal)
 }
 
 func startWorker(path string) (net.Conn, *launch.Child, error) {

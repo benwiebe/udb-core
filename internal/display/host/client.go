@@ -26,12 +26,12 @@ type client struct {
 
 // Open proxies the display, exposing only the optional capabilities the host
 // advertised. Core still owns scheduling and any software blanking.
-func Open(conn net.Conn, cfg device.Config, sleep bool, fatal func(error)) (device.Display, error) {
+func Open(conn net.Conn, cfg device.Config, fatal func(error)) (device.Display, error) {
 	count, err := pixelCount(cfg.Width, cfg.Height)
 	if err != nil {
 		return nil, err
 	}
-	req, err := json.Marshal(openRequest{Version, cfg, sleep})
+	req, err := json.Marshal(openRequest{Version, cfg})
 	if err != nil {
 		return nil, err
 	}

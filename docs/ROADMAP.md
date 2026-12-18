@@ -98,12 +98,10 @@ type Controllable interface {
 
 ## Configuration Hot Reload
 
-[Local scheduling edits](CONFIGURATION.md#editing-while-udb-runs) already reload from `config.json`. The [configuration management design](CONFIG_MANAGEMENT_DESIGN.md) describes the planned browser editor and how it can reuse the scheduler handoff.
+[Local scheduling and power edits](CONFIGURATION.md#editing-while-udb-runs) reload from `config.json`. The [configuration management design](CONFIG_MANAGEMENT_DESIGN.md) describes the planned browser editor and its temporary display power control.
 
 ### Follow-up work
 
-- **Brightness.** Apply brightness changes by redrawing the current frame and preserving the current slot. Restore `display.brightness` when the last brightness window is removed.
-- **Off-hours.** Re-evaluate sleep and wake immediately when the config changes, including when removing the last off-hours window while the display is asleep. The HUB75 worker prepares its real-time priority limit before dropping privileges when off-hours are configured at startup. Resolve that prerequisite before allowing a live edit to enable off-hours for the first time, and verify sleep and wake on a Raspberry Pi.
 - **Board instances.** Initialize and wire changed or added boards before switching the rotation. Define cleanup for replaced or removed boards given the current `Init`-only lifecycle. Reject a failed replacement and keep the old rotation. Startup currently logs and skips some board failures.
 - **Datasources and plugin settings.** Give replacement datasources their own cancellable lifetimes and account for shutdown, startup failures, and rewiring. Define how to validate and apply plugin settings safely because `Configure` operates on registered plugin instances.
 - **Display settings.** Handle backend replacement and recovery after a failed reopen. The HTTP worker releases its listener on close. Changing panel dimensions requires reinitializing boards with the new dimensions.

@@ -36,14 +36,12 @@ type matrix struct {
 	size    image.Point
 }
 
-func Open(cfg device.Config, sleep bool) (device.Display, image.Point, error) {
+func Open(cfg device.Config) (device.Display, image.Point, error) {
 	if strings.ContainsRune(cfg.GpioMapping, 0) {
 		return nil, image.Point{}, errors.New("invalid HUB75 GPIO mapping")
 	}
-	if sleep {
-		if err := prepareSleep(); err != nil {
-			return nil, image.Point{}, err
-		}
+	if err := prepareSleep(); err != nil {
+		return nil, image.Point{}, err
 	}
 	d := &matrix{cfg: cfg}
 	if err := d.Wake(); err != nil {
@@ -64,7 +62,7 @@ func prepareSleep() error {
 	limit.Cur = priority
 	limit.Max = max(limit.Max, priority)
 	if err := unix.Prlimit(0, unix.RLIMIT_RTPRIO, &limit, nil); err != nil {
-		return fmt.Errorf("raise HUB75 real-time priority limit for scheduled wake: %w", err)
+		return fmt.Errorf("raise HUB75 real-time priority limit for display wake: %w (for a restricted service, set LimitRTPRIO=99)", err)
 	}
 	return nil
 }

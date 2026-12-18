@@ -103,13 +103,13 @@ Dynamic boards receive a `RenderContext` with the frame time (`Now`), the time s
 
 Playlist entries reuse initialized board instances and can override the slot length for a visit. The scheduler resolves weekly windows in the configured timezone and cancels the current rotation when a different playlist wins. It starts that playlist at its first entry after any active render returns.
 
-The scheduler accepts a reloaded playlist and override plan together between visits. An active alert keeps its visit, pending alerts keep their order, and off-hours can accept a plan without opening the display. The file watcher can validate more edits while the scheduler waits for a render to return.
+The scheduler accepts rotation and power changes from the same save together. Rotation changes take effect between visits, and a power-only brightness edit can redraw the current frame during a visit. The file watcher can validate more edits while the scheduler waits for a render to return.
 
 For dynamic boards, the scheduler also listens on the datasource's `DataChanged()` channel. If the datasource signals a change, the board is re-rendered immediately rather than waiting for the frame timer to expire. Datasources that return `nil` from `DataChanged()` opt out of this — a nil channel blocks forever in a `select`, which is the correct no-op.
 
 The scheduler respects context cancellation — when `SIGINT` or `SIGTERM` is received, the context is cancelled and the loop exits cleanly, allowing `Display.CloseDisplay()` to release hardware resources.
 
-With weekly off-hours configured, the scheduler cancels the active rotation when an off-hours window starts. It waits for the active render call to return before sleeping the display, then starts the playlist selected at wake time or the fallback rotation. HUB75 closes its native matrix during sleep and opens a new matrix on wake. Datasources keep their normal process lifetime.
+The display loop, alert admission, and sleep-aware datasources share one effective power policy. When that policy calls for sleep, the scheduler cancels the active rotation and waits for the active render to return before sleeping the display. It starts the selected rotation on wake. HUB75 closes its native matrix during sleep and opens a new matrix on wake. Datasources keep their normal process lifetime.
 
 The brightness schedule uses the same weekly windows and timezone. While HUB75 is awake, the render loop applies each brightness change and redraws the current image. The board's visit and frame deadlines continue to run. On wake, the fresh rotation applies the current brightness before its first frame.
 

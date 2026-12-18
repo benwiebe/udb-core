@@ -27,7 +27,7 @@ type HttpDisplay struct {
 	server  *http.Server
 }
 
-func OpenHTTP(cfg device.Config, _ bool) (device.Display, image.Point, error) {
+func OpenHTTP(cfg device.Config) (device.Display, image.Point, error) {
 	scale := cfg.Scale
 	if scale <= 0 {
 		scale = 1

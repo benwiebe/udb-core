@@ -14,7 +14,7 @@ import (
 	"github.com/benwiebe/udb-plugin-library/types"
 )
 
-func testReloadPlan(t *testing.T, boards []plugins.BoardEntry, id string) RotationPlan {
+func testReloadPlan(t *testing.T, boards []plugins.BoardEntry, id string) SchedulePlan {
 	t.Helper()
 	compiler := NewScheduleCompiler(playlistBoardConfigs(boards), boards, nil, nil, nil)
 	plan, err := compiler.Compile(config.SchedulingConfig{
@@ -24,7 +24,7 @@ func testReloadPlan(t *testing.T, boards []plugins.BoardEntry, id string) Rotati
 	if err != nil {
 		t.Fatal(err)
 	}
-	return plan
+	return SchedulePlan{Rotation: plan}
 }
 
 func TestReloadInterruptsUnlimitedBoardAndWaitsForInFlightRender(t *testing.T) {
@@ -49,18 +49,18 @@ func TestReloadInterruptsUnlimitedBoardAndWaitsForInFlightRender(t *testing.T) {
 					frames: types.Animation{{Img: next, Duration: time.Hour}},
 				}, 60)}
 				boards[0].Config.ID, boards[1].Config.ID = "old", "new"
-				updates := NewRotationUpdates()
+				updates := NewScheduleUpdates()
 				ctx, cancel := context.WithCancel(context.Background())
 				defer cancel()
 				go func() {
 					r := boardRotation{display: d, reload: &rotationReload{updates: updates}}
-					r.run(ctx, boards, nil, nil, nil)
+					r.run(ctx, boards, nil, nil)
 				}()
 				synctest.Wait()
 				time.Sleep(time.Second)
 				applied := false
 				if blocked {
-					updates.Submit(RotationPlan{}, func() { t.Error("scheduler applied a superseded plan") })
+					updates.Submit(SchedulePlan{}, func() { t.Error("scheduler applied a superseded plan") })
 				}
 				updates.Submit(testReloadPlan(t, boards, "new"), func() { applied = true })
 				synctest.Wait()
@@ -95,14 +95,14 @@ func TestReloadLetsActiveAlertFinishAndKeepsQueuedAlerts(t *testing.T) {
 			frames: types.Animation{{Img: next, Duration: time.Hour}},
 		}, 60)}
 		boards[0].Config.ID, boards[1].Config.ID = "old", "new"
-		updates := NewRotationUpdates()
+		updates := NewScheduleUpdates()
 		ctx, cancel := context.WithCancel(context.Background())
 		defer cancel()
 		done := make(chan struct{})
 		go func() {
 			defer close(done)
 			r := boardRotation{display: d, alerts: queue, reload: &rotationReload{updates: updates}}
-			r.run(ctx, boards, nil, nil, nil)
+			r.run(ctx, boards, nil, nil)
 		}()
 		synctest.Wait()
 		if !source.publish(testEvent(2*time.Second, time.Minute, `1`)) {
@@ -148,12 +148,12 @@ func TestReloadDuringOffHoursAppliesForNextWake(t *testing.T) {
 			frames: types.Animation{{Img: next, Duration: time.Hour}},
 		}, 60)}
 		boards[0].Config.ID, boards[1].Config.ID = "old", "new"
-		updates := NewRotationUpdates()
+		updates := NewScheduleUpdates()
 		ctx, cancel := context.WithCancel(context.Background())
 		defer cancel()
 		done := make(chan error, 1)
 		go func() {
-			done <- RunWithSplash(ctx, d, power, func(bool, bool) image.Image { return blankImg }, nil, updates,
+			done <- RunWithSplash(ctx, d, NewPowerController(power), func(bool, bool) image.Image { return blankImg }, nil, updates,
 				func(plugins.StartupErrorReporter) (StartupRotation, error) {
 					return StartupRotation{Boards: boards}, nil
 				})

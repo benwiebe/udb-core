@@ -79,7 +79,7 @@ func TestAlertsInterruptUnlimitedVisitAndResumeAtNextEntry(t *testing.T) {
 		defer cancel()
 		go func() {
 			r := boardRotation{display: d, alerts: queue}
-			r.run(ctx, []plugins.BoardEntry{makeEntry(firstNormal, 0), makeEntry(secondNormal, 60)}, nil, nil, nil)
+			r.run(ctx, []plugins.BoardEntry{makeEntry(firstNormal, 0), makeEntry(secondNormal, 60)}, nil, nil)
 		}()
 		synctest.Wait()
 		time.Sleep(time.Second)
@@ -111,7 +111,7 @@ func TestAlertsInterruptUnlimitedVisitAndResumeAtNextEntry(t *testing.T) {
 func TestOffHoursCancelAlertAndClearQueue(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		start := time.Now().UTC()
-		power := testOffHours(t, "UTC", config.WeeklyWindowConfig{Start: "00:01", End: "00:02"})
+		power := NewPowerController(testOffHours(t, "UTC", config.WeeklyWindowConfig{Start: "00:01", End: "00:02"}))
 		blank, details := image.NewGray(image.Rect(0, 0, 1, 1)), image.NewGray(image.Rect(0, 0, 1, 1))
 		d := &alertTestDisplay{labels: map[image.Image]string{blank: "blank", details: "alert"}}
 		board := &testAlertBoard{render: render.StillAlert(details)}
@@ -119,8 +119,8 @@ func TestOffHoursCancelAlertAndClearQueue(t *testing.T) {
 		ctx, cancel := context.WithCancel(context.Background())
 		defer cancel()
 		go runDisplaySchedule(ctx, d, power, nil, nil, func(active context.Context) {
-			r := boardRotation{display: d, alerts: queue, blank: blank}
-			r.run(active, nil, nil, power, nil)
+			r := boardRotation{display: d, alerts: queue, blank: blank, power: power}
+			r.run(active, nil, nil, nil)
 		})
 		time.Sleep(59 * time.Second)
 		if !source.publish(testEvent(3*time.Second, time.Hour, `1`)) ||
@@ -176,7 +176,7 @@ func TestAlertInterruptsOverrideAndRefreshesFactsBeforeResuming(t *testing.T) {
 		defer cancel()
 		go func() {
 			r := boardRotation{display: d, alerts: queue}
-			r.run(ctx, []plugins.BoardEntry{normal, override}, nil, nil, overrides)
+			r.run(ctx, []plugins.BoardEntry{normal, override}, nil, overrides)
 		}()
 		time.Sleep(time.Second)
 		if !source.publish(testEvent(3*time.Second, time.Minute, "")) {
