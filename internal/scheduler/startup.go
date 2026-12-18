@@ -24,6 +24,7 @@ type StartupRotation struct {
 	Plan       RotationPlan
 	Alerts     *AlertQueue
 	AllowEmpty bool
+	Playback   *PlaybackController
 }
 
 type startupResult struct {
@@ -71,6 +72,9 @@ func RunWithSplash(ctx context.Context, d display.ScheduledDisplay, power *Power
 		runDisplaySchedule(ctx, d, power, reload, func() {
 			allowInitialization()
 			takeReady()
+			if result != nil {
+				result.Playback.sleep()
+			}
 		}, func(active context.Context) {
 			r := newBoardRotation(active, d, power)
 			defer r.stopBrightnessTimer()
@@ -95,6 +99,7 @@ func RunWithSplash(ctx context.Context, d display.ScheduledDisplay, power *Power
 			}
 			r.alerts = result.Alerts
 			r.reload = reload
+			r.playback = result.Playback
 			plan, boards := &result.Plan, result.Boards
 			if reload != nil {
 				plan, boards = reload.current, reload.legacyBoards
@@ -151,7 +156,13 @@ func RunWithSplash(ctx context.Context, d display.ScheduledDisplay, power *Power
 }
 
 func (r *rotationReload) takeStartup(result *startupResult) {
-	if r == nil || result == nil || result.err != nil {
+	if result == nil || result.err != nil {
+		return
+	}
+	if r == nil {
+		if result.Playback != nil {
+			result.Playback.setPlan(result.Boards, result.Plan.playlists)
+		}
 		return
 	}
 	if r.current == nil {
@@ -159,6 +170,7 @@ func (r *rotationReload) takeStartup(result *startupResult) {
 		r.current = &plan
 	}
 	r.alerts = result.Alerts
+	r.playback = result.Playback
 	if r.current.managesBoards {
 		if r.alerts != nil {
 			r.alerts.replaceRoutes(r.current.alerts)
@@ -166,6 +178,7 @@ func (r *rotationReload) takeStartup(result *startupResult) {
 	} else {
 		r.legacyBoards = result.Boards
 	}
+	r.refreshPlaybackCatalog()
 	result.Plan = RotationPlan{}
 	result.Boards = nil
 }

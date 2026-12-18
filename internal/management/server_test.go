@@ -24,15 +24,15 @@ func withDestination(r *http.Request, target string) *http.Request {
 
 func TestPowerOverrideAPI(t *testing.T) {
 	power := scheduler.NewPowerController(nil)
-	handler := newHandler(power, nil)
-	put := func(mode string) status {
+	handler := newHandler(power, nil, nil)
+	put := func(mode string) powerStatus {
 		t.Helper()
 		req := httptest.NewRequest(http.MethodPut, "http://"+testHost+"/api/power/override", strings.NewReader(`{"mode":"`+mode+`"}`))
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("Origin", "http://"+testHost)
 		resp := httptest.NewRecorder()
 		handler.ServeHTTP(resp, withDestination(req, testHost))
-		var body status
+		var body powerStatus
 		if err := json.Unmarshal(resp.Body.Bytes(), &body); resp.Code != http.StatusOK || err != nil {
 			t.Fatalf("%s: %d %s (%v)", mode, resp.Code, resp.Body, err)
 		}
@@ -70,7 +70,7 @@ func TestPowerOverrideBrowserRequestChecks(t *testing.T) {
 			req.Header.Set("Content-Type", tc.media)
 			req.Header.Set("Origin", tc.origin)
 			resp := httptest.NewRecorder()
-			newHandler(power, nil).ServeHTTP(resp, withDestination(req, testHost))
+			newHandler(power, nil, nil).ServeHTTP(resp, withDestination(req, testHost))
 			if resp.Code != tc.want || power.Status().DesiredOff {
 				t.Fatalf("expected %d and unchanged policy, got %d, %+v", tc.want, resp.Code, power.Status())
 			}
@@ -105,7 +105,7 @@ func TestWildcardHandlerAcceptsEachConnectionIP(t *testing.T) {
 		{"[::1]:80", "[::1]"},
 	} {
 		t.Run(tc.destination, func(t *testing.T) {
-			handler := newHandler(scheduler.NewPowerController(nil), nil)
+			handler := newHandler(scheduler.NewPowerController(nil), nil, nil)
 			req := httptest.NewRequest(http.MethodGet, "http://"+tc.host+"/api/status", nil)
 			resp := httptest.NewRecorder()
 			handler.ServeHTTP(resp, withDestination(req, tc.destination))
@@ -125,10 +125,10 @@ func TestPowerStatusIncludesScheduleAndKeepsGETReadOnly(t *testing.T) {
 		t.Fatal(err)
 	}
 	power := scheduler.NewPowerController(schedule)
-	handler := newHandler(power, nil)
+	handler := newHandler(power, nil, nil)
 	resp := httptest.NewRecorder()
 	handler.ServeHTTP(resp, withDestination(httptest.NewRequest(http.MethodGet, "http://"+testHost+"/api/status", nil), testHost))
-	var body status
+	var body powerStatus
 	if err := json.Unmarshal(resp.Body.Bytes(), &body); resp.Code != http.StatusOK || err != nil {
 		t.Fatalf("status: %d %s (%v)", resp.Code, resp.Body, err)
 	}
@@ -139,5 +139,40 @@ func TestPowerStatusIncludesScheduleAndKeepsGETReadOnly(t *testing.T) {
 	handler.ServeHTTP(resp, withDestination(httptest.NewRequest(http.MethodGet, "http://"+testHost+"/api/power/override?mode=wake", nil), testHost))
 	if resp.Code < 400 || !power.Status().DesiredOff {
 		t.Fatal("GET changed the scheduled power state")
+	}
+}
+
+func TestPlaybackAPIUsesRuntimeStatusAndSameOriginWrites(t *testing.T) {
+	power := scheduler.NewPowerController(nil)
+	playback := scheduler.NewPlaybackController()
+	handler := newHandler(power, playback, nil)
+	url := "http://" + testHost
+	req := httptest.NewRequest(http.MethodGet, url+"/api/status", nil)
+	resp := httptest.NewRecorder()
+	handler.ServeHTTP(resp, withDestination(req, testHost))
+	var view struct {
+		Playback scheduler.PlaybackStatus
+	}
+	if err := json.Unmarshal(resp.Body.Bytes(), &view); resp.Code != http.StatusOK || err != nil ||
+		view.Playback.Mode != scheduler.PlaybackAutomatic || view.Playback.Revision != 0 {
+		t.Fatalf("unexpected playback status: %d %s, %v", resp.Code, resp.Body, err)
+	}
+	for _, tc := range []struct {
+		body, origin string
+		want         int
+	}{
+		{`{"mode":"automatic"}`, "http://example.org", http.StatusForbidden},
+		{`{"mode":"invalid"}`, url, http.StatusBadRequest},
+		{`{"mode":"pin","board":0}`, url, http.StatusConflict},
+		{`{"mode":"automatic"}`, url, http.StatusOK},
+	} {
+		req := httptest.NewRequest(http.MethodPut, url+"/api/playback", strings.NewReader(tc.body))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Origin", tc.origin)
+		resp := httptest.NewRecorder()
+		handler.ServeHTTP(resp, withDestination(req, testHost))
+		if resp.Code != tc.want {
+			t.Fatalf("request %s returned %d %s, want %d", tc.body, resp.Code, resp.Body, tc.want)
+		}
 	}
 }

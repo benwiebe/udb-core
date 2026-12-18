@@ -24,6 +24,10 @@ func (r *boardRotation) runWithConditions(ctx context.Context, boards []plugins.
 	}
 	r.reloadChecks = r.reload.notifications()
 	defer func() { r.reloadChecks = nil }()
+	if r.playback != nil {
+		r.playbackChecks = r.playback.changed
+		defer func() { r.playbackChecks = nil }()
+	}
 	for ctx.Err() == nil && !r.power.isOff(time.Now()) {
 		if r.reload != nil {
 			r.reload.accept()
@@ -61,16 +65,16 @@ func (r *boardRotation) runPlan(ctx context.Context, boards []plugins.BoardEntry
 		r.selectionChecks = nil
 		r.checkVisit = nil
 	}()
-	activePlaylist := &playlist{boards: boards}
+	automatic := &playlist{boards: boards}
 	var nextCheck, evaluatedAt time.Time
 	refresh := func(now time.Time) {
-		if now.Before(nextCheck) {
+		if now.Before(nextCheck) || (timer == nil && !evaluatedAt.IsZero()) {
 			return
 		}
 		readSchedulingFacts(sources, facts)
 		overridesSelection.refresh(now, facts)
 		if playlists != nil {
-			activePlaylist = playlists.choose(now, facts)
+			automatic = playlists.choose(now, facts)
 		}
 		evaluatedAt = now
 		if timer != nil {
@@ -83,6 +87,44 @@ func (r *boardRotation) runPlan(ctx context.Context, boards []plugins.BoardEntry
 		}
 	}
 
+	var activePlaylist, lastPublished *playlist
+	var publishedAt, expiryAt time.Time
+	var expiry *time.Timer
+	defer func() {
+		if expiry != nil {
+			expiry.Stop()
+		}
+		r.playbackExpiry = nil
+	}()
+	evaluate := func(now time.Time) playbackIntent {
+		refresh(now)
+		activePlaylist = automatic
+		intent := r.playback.current(now)
+		if intent.mode == PlaybackPlaylist && playlists != nil {
+			if selected := playlists.byID[intent.playlist]; selected != nil && selected.eligible(evaluatedAt, facts) {
+				activePlaylist = selected
+			}
+		}
+		if r.playback != nil && (lastPublished != activePlaylist || publishedAt != evaluatedAt) {
+			r.playback.recordOptions(activePlaylist, playlists, evaluatedAt, facts)
+			lastPublished, publishedAt = activePlaylist, evaluatedAt
+		}
+		if expiryAt != intent.until {
+			expiryAt = intent.until
+			if expiryAt.IsZero() {
+				expiry.Stop()
+				r.playbackExpiry = nil
+			} else if expiry == nil {
+				expiry = time.NewTimer(expiryAt.Sub(now))
+				r.playbackExpiry = expiry.C
+			} else {
+				expiry.Reset(expiryAt.Sub(now))
+				r.playbackExpiry = expiry.C
+			}
+		}
+		return intent
+	}
+
 	var normal *playlist
 	nextNormal := 0
 	lastOverride := -1
@@ -93,19 +135,35 @@ func (r *boardRotation) runPlan(ctx context.Context, boards []plugins.BoardEntry
 			return
 		}
 		if r.alerts != nil && r.alerts.hasPending(now) {
+			r.playback.recordSelection(sourceAlert, -1)
 			if r.runAlerts(ctx) {
 				nextCheck = time.Time{}
 			}
 			continue
 		}
-		refresh(now)
+		intent := evaluate(now)
+		pinned := intent.mode == PlaybackPin
+		jumpTo := -1
+		if jump := intent.jump; jump != nil {
+			available := !pinned && !overridesSelection.active && activePlaylist != nil &&
+				jump.playlist == activePlaylist.id && jump.visit < len(activePlaylist.boards) &&
+				activePlaylist.entryEligible(jump.visit, evaluatedAt, facts)
+			if r.playback.takeJump(jump, available) {
+				jumpTo = jump.visit
+			}
+		}
 		var entry plugins.BoardEntry
 		currentOverride, currentEntry := -1, -1
-		if overridesSelection.active {
+		switch {
+		case pinned:
+			entry = boards[intent.board]
+			r.playback.recordSelection(sourcePin, -1)
+		case overridesSelection.active:
 			currentOverride, entry = overridesSelection.next(lastOverride)
 			lastOverride = currentOverride
+			r.playback.recordSelection(sourceOverride, -1)
 			slog.Debug("showing board override", "board", entry.Config.ID, "priority", overridesSelection.priority)
-		} else {
+		default:
 			if lastOverride >= 0 && activePlaylist != nil {
 				slog.Info("resuming playlist after board override", "playlist", activePlaylist.id)
 			}
@@ -115,11 +173,19 @@ func (r *boardRotation) runPlan(ctx context.Context, boards []plugins.BoardEntry
 				nextNormal = 0
 			}
 			if normal != nil {
-				currentEntry = normal.nextEntry(nextNormal, evaluatedAt, facts)
+				currentEntry = jumpTo
+				if currentEntry < 0 {
+					currentEntry = normal.nextEntry(nextNormal, evaluatedAt, facts)
+				}
 				if currentEntry >= 0 {
 					entry = normal.boards[currentEntry]
 					nextNormal = (currentEntry + 1) % len(normal.boards)
 				}
+			}
+			if currentEntry < 0 {
+				r.playback.recordSelection(sourceIdle, -1)
+			} else {
+				r.playback.recordSelection(sourcePlaylist, currentEntry)
 			}
 		}
 
@@ -134,11 +200,16 @@ func (r *boardRotation) runPlan(ctx context.Context, boards []plugins.BoardEntry
 				cancel()
 				return false
 			}
-			refresh(now)
+			next := evaluate(now)
 			var valid bool
-			if currentOverride >= 0 {
+			switch {
+			case next.jump != nil:
+			case pinned:
+				valid = next.mode == PlaybackPin && next.board == intent.board
+			case next.mode == PlaybackPin:
+			case currentOverride >= 0:
 				valid = overridesSelection.active && overridesSelection.eligible(currentOverride)
-			} else {
+			default:
 				valid = !overridesSelection.active && activePlaylist == normal &&
 					(currentEntry < 0 || normal.entryEligible(currentEntry, evaluatedAt, facts))
 			}
@@ -147,7 +218,9 @@ func (r *boardRotation) runPlan(ctx context.Context, boards []plugins.BoardEntry
 			}
 			return valid
 		}
-		if currentOverride < 0 && currentEntry < 0 {
+		if pinned {
+			r.renderBoardVisit(visit, entry, 0, true)
+		} else if currentOverride < 0 && currentEntry < 0 {
 			if r.blank == nil {
 				r.blank = image.NewGray(image.Rect(0, 0, 1, 1))
 			}

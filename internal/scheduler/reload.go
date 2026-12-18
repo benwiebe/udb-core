@@ -78,6 +78,7 @@ type rotationReload struct {
 	current      *RotationPlan
 	power        *PowerController
 	alerts       *AlertQueue
+	playback     *PlaybackController
 	legacyBoards []plugins.BoardEntry
 }
 
@@ -133,8 +134,20 @@ func (r *rotationReload) apply(change *scheduleUpdate) {
 		if r.alerts != nil && plan.managesBoards && routesChanged {
 			r.alerts.replaceRoutes(plan.alerts)
 		}
+		r.refreshPlaybackCatalog()
 	}
 	if change.applied != nil {
 		change.applied()
 	}
+}
+
+func (r *rotationReload) refreshPlaybackCatalog() {
+	if r.playback == nil {
+		return
+	}
+	boards := r.legacyBoards
+	if r.current.managesBoards {
+		boards = r.current.boards
+	}
+	r.playback.setPlan(boards, r.current.playlists)
 }

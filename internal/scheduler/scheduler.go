@@ -36,7 +36,7 @@ func (r *boardRotation) stopBrightnessTimer() {
 }
 
 func (r *boardRotation) run(ctx context.Context, boards []plugins.BoardEntry, playlists *PlaylistSchedule, overrides *BoardOverrideSchedule) {
-	if len(boards) == 0 || r.reload != nil || r.alerts != nil || overrides != nil || (playlists != nil && playlists.conditional) {
+	if len(boards) == 0 || r.reload != nil || r.playback != nil || r.alerts != nil || overrides != nil || (playlists != nil && playlists.conditional) {
 		r.runWithConditions(ctx, boards, playlists, overrides)
 		return
 	}
@@ -136,6 +136,9 @@ type boardRotation struct {
 	alertChecks      <-chan struct{}
 	reload           *rotationReload
 	reloadChecks     <-chan struct{}
+	playback         *PlaybackController
+	playbackChecks   <-chan struct{}
+	playbackExpiry   <-chan time.Time
 	checkVisit       func() bool
 }
 
@@ -153,7 +156,10 @@ func (r *boardRotation) runBoards(ctx context.Context, boards []plugins.BoardEnt
 // runBoard dispatches to the correct render path based on board type and holds
 // for the configured duration before returning.
 func (r *boardRotation) runBoard(ctx context.Context, entry plugins.BoardEntry) {
-	duration := time.Duration(entry.Config.DurationSeconds) * time.Second
+	r.renderBoardVisit(ctx, entry, time.Duration(entry.Config.DurationSeconds)*time.Second, false)
+}
+
+func (r *boardRotation) renderBoardVisit(ctx context.Context, entry plugins.BoardEntry, duration time.Duration, pinned bool) {
 	boardID := entry.Config.ID
 	if boardID == "" {
 		boardID = entry.Config.BoardId
@@ -168,7 +174,9 @@ func (r *boardRotation) runBoard(ctx context.Context, entry plugins.BoardEntry) 
 		}
 		frame := staticBoard.Render()
 		r.render(ctx, frame, boardID)
-		if duration > 0 {
+		if pinned {
+			r.holdFrame(ctx, nil, nil, func() { r.render(ctx, frame, boardID) })
+		} else if duration > 0 {
 			r.waitForFrame(ctx, duration, nil, frame, boardID)
 		}
 
@@ -179,6 +187,12 @@ func (r *boardRotation) runBoard(ctx context.Context, entry plugins.BoardEntry) 
 			return
 		}
 		frames := animBoard.Render()
+		if len(frames) == 0 {
+			if pinned {
+				r.holdFrame(ctx, nil, nil, func() {})
+			}
+			return
+		}
 		deadline := time.Now().Add(duration)
 		for ctx.Err() == nil && (duration == 0 || time.Now().Before(deadline)) {
 			for _, frame := range frames {
@@ -194,7 +208,7 @@ func (r *boardRotation) runBoard(ctx context.Context, entry plugins.BoardEntry) 
 				}
 				r.waitForFrame(ctx, sleep, nil, frame.Img, boardID)
 			}
-			if duration == 0 {
+			if duration == 0 && !pinned {
 				break
 			}
 		}
@@ -282,6 +296,14 @@ func (r *boardRotation) holdFrame(ctx context.Context, deadline <-chan time.Time
 				return
 			}
 		case <-r.selectionChecks:
+			if r.checkVisit != nil && !r.checkVisit() {
+				return
+			}
+		case <-r.playbackChecks:
+			if r.checkVisit != nil && !r.checkVisit() {
+				return
+			}
+		case <-r.playbackExpiry:
 			if r.checkVisit != nil && !r.checkVisit() {
 				return
 			}

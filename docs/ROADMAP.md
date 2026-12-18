@@ -29,12 +29,11 @@ Changing which plugins are compiled in requires a new Core executable. [Scheduli
 
 ## On-Device Web Management UI
 
-Core ships an embedded web UI for trusted home networks. The Now screen provides temporary power overrides. The Boards and Playlists screens save to `config.json` and report when the scheduler applies the changes. [Using the management UI](CONFIGURATION.md#management)
+Core ships an embedded web UI for trusted home networks. The Now screen provides temporary power controls and lets you select a playlist, pin a board, or jump to a specific visit. The Boards and Playlists screens save to `config.json` and report when the scheduler applies the changes. [Using the management UI](CONFIGURATION.md#management)
 
 ### Planned features
 
 - **Configuration editing.** Add browser editing for weekly off-hours and brightness windows.
-- **Now playback controls.** Add manual controls for holding or advancing a board visit.
 - **Package Upload:** Web-based upload for plugin updates, with installation and restart handled outside the unprivileged Core process.
 - **Live Display Preview:** Integrate the existing HTTP display's live PNG stream into the management UI, including when using a hardware display.
 - **System Status & Operations Dashboard:** Real-time view of active rotation, current showing board, display power state (Active / Dimmed / Sleep), CPU load, memory, and board temperature.

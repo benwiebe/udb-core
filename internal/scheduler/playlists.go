@@ -28,6 +28,7 @@ type PlaylistSchedule struct {
 	fallback    *playlist
 	byMinute    [minutesPerWeek]*playlist
 	ordered     []*playlist
+	byID        map[string]*playlist
 	conditional bool
 	sources     []types.SchedulingDatasource
 }
@@ -126,14 +127,15 @@ func newPlaylistSchedule(scheduling config.SchedulingConfig, configured config.B
 		}
 	}
 
-	schedule := &PlaylistSchedule{location: location, fallback: &playlist{boards: initialized}}
-	playlistsByID := make(map[string]*playlist, len(scheduling.Playlists))
+	schedule := &PlaylistSchedule{
+		location: location, fallback: &playlist{boards: initialized}, byID: make(map[string]*playlist, len(scheduling.Playlists)),
+	}
 
 	for _, cfg := range scheduling.Playlists {
 		if cfg.ID == "" {
 			return nil, fmt.Errorf("playlist id must be nonempty")
 		}
-		if _, exists := playlistsByID[cfg.ID]; exists {
+		if _, exists := schedule.byID[cfg.ID]; exists {
 			return nil, fmt.Errorf("duplicate playlist id %q", cfg.ID)
 		}
 		if len(cfg.Boards) == 0 {
@@ -189,7 +191,7 @@ func newPlaylistSchedule(scheduling config.SchedulingConfig, configured config.B
 				}
 			}
 		}
-		playlistsByID[p.id] = p
+		schedule.byID[p.id] = p
 		schedule.ordered = append(schedule.ordered, p)
 	}
 	slices.SortStableFunc(schedule.ordered, func(a, b *playlist) int {
@@ -214,7 +216,7 @@ func newPlaylistSchedule(scheduling config.SchedulingConfig, configured config.B
 		}
 	}
 	if id := scheduling.DefaultPlaylist; id != "" {
-		fallback := playlistsByID[id]
+		fallback := schedule.byID[id]
 		if fallback == nil {
 			return nil, fmt.Errorf("scheduling.default_playlist references unknown playlist %q", id)
 		}

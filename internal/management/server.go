@@ -25,7 +25,7 @@ const (
 )
 
 // Start opens a listener for the UI and its API. An empty listen value uses all interfaces.
-func Start(ctx context.Context, listen string, power *scheduler.PowerController, editor func() *config.ScheduleEditor) (func(), error) {
+func Start(ctx context.Context, listen string, power *scheduler.PowerController, playback *scheduler.PlaybackController, editor func() *config.ScheduleEditor) (func(), error) {
 	address, err := listenAddress(listen)
 	if err != nil {
 		return nil, err
@@ -36,7 +36,7 @@ func Start(ctx context.Context, listen string, power *scheduler.PowerController,
 		return nil, err
 	}
 	server := &http.Server{
-		Handler: newHandler(power, editor), ReadTimeout: 5 * time.Second,
+		Handler: newHandler(power, playback, editor), ReadTimeout: 5 * time.Second,
 		WriteTimeout: 10 * time.Second, IdleTimeout: 60 * time.Second,
 	}
 	go func() {
@@ -86,7 +86,7 @@ func localHost(r *http.Request) string {
 	return host
 }
 
-type status struct {
+type powerStatus struct {
 	DisplayOff       bool      `json:"displayOff"`
 	DesiredOff       bool      `json:"desiredOff"`
 	ScheduledOff     bool      `json:"scheduledOff"`
@@ -96,12 +96,37 @@ type status struct {
 	NextTransition   time.Time `json:"nextTransition,omitzero"`
 }
 
-func newHandler(power *scheduler.PowerController, editor func() *config.ScheduleEditor) http.Handler {
+func newHandler(power *scheduler.PowerController, playback *scheduler.PlaybackController, editor func() *config.ScheduleEditor) http.Handler {
 	mux := http.NewServeMux()
 	writeStatus := func(w http.ResponseWriter, _ *http.Request) {
-		writeJSON(w, http.StatusOK, status(power.Status()))
+		view := struct {
+			powerStatus
+			Playback *scheduler.PlaybackStatus `json:"playback,omitempty"`
+		}{powerStatus: powerStatus(power.Status())}
+		if playback != nil {
+			current := playback.Status()
+			view.Playback = &current
+		}
+		writeJSON(w, http.StatusOK, view)
 	}
 	mux.HandleFunc("GET /api/status", writeStatus)
+	if playback != nil {
+		mux.HandleFunc("PUT /api/playback", func(w http.ResponseWriter, r *http.Request) {
+			var req scheduler.PlaybackRequest
+			if !readMutation(w, r, 1024, &req) {
+				return
+			}
+			current := power.Status()
+			switch err := playback.Set(req, !current.DisplayOff && !current.DesiredOff); {
+			case err == nil:
+				writeStatus(w, r)
+			case errors.Is(err, scheduler.ErrPlaybackUnavailable), errors.Is(err, scheduler.ErrPlaybackConflict):
+				writeError(w, http.StatusConflict, err.Error())
+			default:
+				writeError(w, http.StatusBadRequest, err.Error())
+			}
+		})
+	}
 	if editor != nil {
 		registerPlaylists(mux, editor)
 		registerBoards(mux, editor)

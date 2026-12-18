@@ -88,13 +88,15 @@ func run() int {
 	slog.Info("display ready", "elapsed", time.Since(displayStarted))
 	var background sync.WaitGroup
 	var configEditor atomic.Pointer[config.ScheduleEditor]
+	var playback *scheduler.PlaybackController
 	defer func() {
 		cancel()
 		background.Wait()
 	}()
 	if appConfig.Management.IsEnabled() {
+		playback = scheduler.NewPlaybackController()
 		background.Go(func() {
-			stop, err := management.Start(ctx, appConfig.Management.Listen, power, configEditor.Load)
+			stop, err := management.Start(ctx, appConfig.Management.Listen, power, playback, configEditor.Load)
 			if err != nil {
 				if ctx.Err() == nil {
 					slog.Error("failed to start management server", "err", err)
@@ -123,6 +125,7 @@ func run() int {
 	plans := scheduler.NewScheduleUpdates()
 	err = scheduler.RunWithSplash(ctx, displayInstance, power, splash, updates, plans, func(report plugins.StartupErrorReporter) (scheduler.StartupRotation, error) {
 		rotation, runtime, err := initializeRotation(ctx, appConfig, selected, power, report, done)
+		rotation.Playback = playback
 		if err == nil && (rotation.AllowEmpty || len(rotation.Boards) != 0 || rotation.Alerts.HasRoutes()) {
 			editor := newScheduleEditor(configLoader, runtime, plans, rotation.Plan, appConfig.Display.Brightness)
 			configEditor.Store(editor)

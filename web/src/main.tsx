@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { BoardsEditor } from './boards'
+import { PlaybackControls } from './playback'
+import type { PlaybackRequest, PlaybackStatus } from './playback'
 import { PlaylistEditor } from './playlists'
 import './style.css'
 
@@ -12,6 +14,7 @@ type DisplayStatus = {
   board?: string
   overrideUntil?: string
   nextTransition?: string
+  playback?: PlaybackStatus
 }
 
 type Mode = 'wake' | 'sleep' | 'schedule'
@@ -42,8 +45,8 @@ function App() {
   const boardsPage = page === '#boards'
   const [status, setStatus] = useState<DisplayStatus>()
   const [connected, setConnected] = useState<boolean>()
-  const [saving, setSaving] = useState(false)
-  const [error, setError] = useState('')
+  const [saving, setSaving] = useState<'power' | 'playback'>()
+  const [error, setError] = useState<{ area: 'power' | 'playback'; message: string }>()
   const activeWrite = useRef(false)
   const generation = useRef(0)
 
@@ -83,26 +86,26 @@ function App() {
     }
   }, [])
 
-  async function setOverride(mode: Mode) {
+  async function changeDisplay(area: 'power' | 'playback', body: { mode: Mode } | PlaybackRequest) {
     if (activeWrite.current) return
     activeWrite.current = true
     generation.current++
-    setSaving(true)
-    setError('')
+    setSaving(area)
+    setError(undefined)
     try {
-      const response = await fetch('/api/power/override', {
+      const response = await fetch(area === 'power' ? '/api/power/override' : '/api/playback', {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ mode }),
+        body: JSON.stringify(body),
         signal: AbortSignal.timeout(5000),
       })
       setStatus(await readResponse(response))
       setConnected(true)
     } catch (error) {
-      setError(error instanceof Error ? error.message : 'Could not change the display state.')
+      setError({ area, message: error instanceof Error ? error.message : 'Could not change the display state.' })
     } finally {
       activeWrite.current = false
-      setSaving(false)
+      setSaving(undefined)
     }
   }
 
@@ -145,11 +148,11 @@ function App() {
                 <div><dt>Power mode</dt><dd>{override}</dd></div>
               </dl>
               <div className="actions">
-                <button className="primary" disabled={!connected || saving || pending} onClick={() => void setOverride(status.displayOff ? 'wake' : 'sleep')}>
-                  {saving ? 'Sending…' : status.displayOff ? 'Wake now' : 'Off now'}
+                <button className="primary" disabled={!connected || !!saving || pending} onClick={() => void changeDisplay('power', { mode: status.displayOff ? 'wake' : 'sleep' })}>
+                  {saving === 'power' ? 'Sending…' : status.displayOff ? 'Wake now' : 'Off now'}
                 </button>
                 {status.overrideUntil && (
-                  <button className="secondary" disabled={!connected || saving} onClick={() => void setOverride('schedule')}>
+                  <button className="secondary" disabled={!connected || !!saving} onClick={() => void changeDisplay('power', { mode: 'schedule' })}>
                     Resume schedule
                   </button>
                 )}
@@ -157,8 +160,11 @@ function App() {
             </>
           )}
           {connected === false && <p className="detail-message" role="status">Trying to reconnect to UDB…</p>}
-          {error && <p className="detail-message" role="alert">{error}</p>}
+          {error?.area === 'power' && <p className="detail-message" role="alert">{error.message}</p>}
         </div>
+        {status?.playback && <PlaybackControls view={status.playback} awake={!status.displayOff && !status.desiredOff}
+          disabled={!connected || !!saving} error={error?.area === 'playback' ? error.message : ''}
+          formatTime={formatTime} send={request => changeDisplay('playback', request)} />}
       </section>}
     </main>
   )

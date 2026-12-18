@@ -41,6 +41,14 @@ To disable management entirely, set `"management": { "enabled": false }`. Restar
 
 **Wake now** and **Off now** temporarily override the panel’s power. The override ends at the next scheduled sleep or wake, or after one hour when the schedule has no transition. **Resume schedule** clears it immediately. Overrides are held in memory.
 
+The **Playback** section on **Now** shows the active playlist and playback mode.
+
+- **Play playlist** selects a playlist for the chosen duration. It can play outside its weekly windows and still uses the playlist and visit conditions. Automatic selection runs while the chosen playlist has no eligible visits.
+- **Pin board** holds a regular board for the chosen duration or until you select **Resume automatic playback**.
+- **Jump to board** starts the selected visit in the active playlist or fallback rotation. The following eligible visit comes next. Each occurrence of a repeated board has its own position in the picker.
+
+Display power takes precedence over playback. Alerts can interrupt a pin, and a pin takes precedence over saved board overrides. Saved overrides still take precedence over playlists. A new pin or playlist selection replaces the previous temporary mode. Start a playlist, pin, or jump while the display is awake. A timed selection can expire during an alert or display sleep. Playback changes clear on restart and leave `config.json` unchanged.
+
 Open **Playlists** to create or rename playlists, add and reorder initialized boards, set visit lengths and weekly windows, and choose the default playlist. An empty duration uses the board’s configured duration. A duration of `0` uses the board type’s default behavior. Board instances need IDs in the top-level `boards` section before they can appear in the editor.
 
 Open **Boards** to add, edit, remove, or reorder regular boards and alert boards. Regular board order sets the fallback rotation. Choose from the board types provided by plugins configured at startup and compatible running datasources. Set an ID to make a regular board available to playlists and overrides. Use **Advanced configuration** to edit the board-specific settings as a raw JSON object.
