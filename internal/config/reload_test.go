@@ -45,19 +45,21 @@ func TestWatchScheduleRecoversAndAppliesAtomicSaves(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	type edit struct {
-		cfg   SchedulingConfig
-		power PowerManagementConfig
+		cfg    SchedulingConfig
+		power  PowerManagementConfig
+		boards BoardsConfig
+		alerts []AlertBoardConfig
 	}
 	edits := make(chan edit, 32)
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		NewScheduleEditor(loader, nil, func(cfg SchedulingConfig, power PowerManagementConfig) (func(func()), error) {
-			edits <- edit{cfg, power}
-			if cfg.DefaultPlaylist == "invalid" {
-				return nil, errors.New("unknown playlist")
+		NewScheduleEditor(loader, BoardCatalog{}, nil, func(cfg *RootConfig) (PreparedConfig, error) {
+			edits <- edit{cfg.Scheduling, cfg.PowerManagement, cfg.Boards, cfg.AlertBoards}
+			if cfg.Scheduling.DefaultPlaylist == "invalid" {
+				return PreparedConfig{}, errors.New("unknown playlist")
 			}
-			return func(applied func()) { applied() }, nil
+			return PreparedConfig{Submit: func(applied func()) { applied() }}, nil
 		}).Watch(ctx)
 	}()
 	defer func() {
@@ -125,8 +127,17 @@ func TestWatchScheduleRecoversAndAppliesAtomicSaves(t *testing.T) {
 	if got := assertEdit(""); len(got.power.OffHours) != 1 || got.power.OffHours[0].End != "18:00" || got.cfg.Timezone != "" {
 		t.Fatal("power-only edit was not forwarded")
 	}
-	save(strings.Replace(withPower, `"power_management":`, `"scheduling":{"timezone":"America/Toronto"},"power_management":`, 1))
+	withTimezone := strings.Replace(withPower, `"power_management":`, `"scheduling":{"timezone":"America/Toronto"},"power_management":`, 1)
+	save(withTimezone)
 	if got := assertEdit(""); len(got.power.OffHours) != 1 || got.power.OffHours[0].End != "18:00" || got.cfg.Timezone != "America/Toronto" {
 		t.Fatal("timezone edit was not forwarded with the active power windows")
+	}
+	save(strings.Replace(withTimezone, `"id":"clock"`, `"id":"updated-clock"`, 1))
+	if got := assertEdit(""); len(got.boards) != 1 || got.boards[0].ID != "updated-clock" {
+		t.Fatalf("board-only edit was not forwarded: %+v", got.boards)
+	}
+	save(strings.Replace(withTimezone, `"scheduling":`, `"alert_boards":[{"boardId":"flash"}],"scheduling":`, 1))
+	if got := assertEdit(""); len(got.alerts) != 1 || got.alerts[0].BoardID != "flash" || got.boards[0].ID != "clock" {
+		t.Fatalf("board and alert edit was not forwarded together: %+v, %+v", got.boards, got.alerts)
 	}
 }

@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"image"
 	"log/slog"
 	"net"
@@ -86,14 +87,14 @@ func run() int {
 	defer closeDisplay()
 	slog.Info("display ready", "elapsed", time.Since(displayStarted))
 	var background sync.WaitGroup
-	var playlistEditor atomic.Pointer[config.ScheduleEditor]
+	var configEditor atomic.Pointer[config.ScheduleEditor]
 	defer func() {
 		cancel()
 		background.Wait()
 	}()
 	if appConfig.Management.IsEnabled() {
 		background.Go(func() {
-			stop, err := management.Start(ctx, appConfig.Management.Listen, power, playlistEditor.Load)
+			stop, err := management.Start(ctx, appConfig.Management.Listen, power, configEditor.Load)
 			if err != nil {
 				if ctx.Err() == nil {
 					slog.Error("failed to start management server", "err", err)
@@ -121,10 +122,10 @@ func run() int {
 	}
 	plans := scheduler.NewScheduleUpdates()
 	err = scheduler.RunWithSplash(ctx, displayInstance, power, splash, updates, plans, func(report plugins.StartupErrorReporter) (scheduler.StartupRotation, error) {
-		rotation, compiler, err := initializeRotation(ctx, appConfig, selected, power, report, done)
-		if err == nil && (len(rotation.Boards) != 0 || rotation.Alerts != nil) {
-			editor := newScheduleEditor(configLoader, compiler, plans, rotation, appConfig.Display.Brightness)
-			playlistEditor.Store(editor)
+		rotation, runtime, err := initializeRotation(ctx, appConfig, selected, power, report, done)
+		if err == nil && (rotation.AllowEmpty || len(rotation.Boards) != 0 || rotation.Alerts.HasRoutes()) {
+			editor := newScheduleEditor(configLoader, runtime, plans, rotation.Plan, appConfig.Display.Brightness)
+			configEditor.Store(editor)
 			background.Go(func() { editor.Watch(ctx) })
 		}
 		return rotation, err
@@ -135,35 +136,68 @@ func run() int {
 	return 0
 }
 
-func newScheduleEditor(loader *config.ConfigLoader, compiler *scheduler.ScheduleCompiler, plans *scheduler.ScheduleUpdates, startup scheduler.StartupRotation, defaultBrightness int) *config.ScheduleEditor {
-	boards := make([]config.PlaylistBoardOption, 0, len(startup.Boards))
-	for _, board := range startup.Boards {
+type rotationConfig struct {
+	runtime  *plugins.BoardRuntime
+	compiler *scheduler.ScheduleCompiler
+	snapshot plugins.BoardSnapshot
+}
+
+func playlistBoardOptions(entries []plugins.BoardEntry) []config.PlaylistBoardOption {
+	boards := make([]config.PlaylistBoardOption, 0, len(entries))
+	for _, board := range entries {
 		if board.Config.ID != "" {
-			boards = append(boards, config.PlaylistBoardOption{ID: board.Config.ID, Name: board.Board.GetName(), DurationSeconds: board.Config.DurationSeconds})
+			boards = append(boards, config.PlaylistBoardOption{ID: board.Config.ID, Name: board.Name, DurationSeconds: board.Config.DurationSeconds})
 		}
 	}
-	initial := startup.Plan
+	return boards
+}
+
+func newScheduleEditor(loader *config.ConfigLoader, runtime *rotationConfig, plans *scheduler.ScheduleUpdates, initial scheduler.RotationPlan, defaultBrightness int) *config.ScheduleEditor {
+	boardRuntime, compiler := runtime.runtime, runtime.compiler
 	rotation := initial
-	return config.NewScheduleEditor(loader, boards, func(scheduling config.SchedulingConfig, power config.PowerManagementConfig) (func(func()), error) {
-		powerPlan, err := scheduler.NewPowerSchedule(scheduling, power, defaultBrightness)
+	snapshot := runtime.snapshot
+	options := playlistBoardOptions(snapshot.Boards())
+	var catalog config.BoardCatalog
+	if loader.GetConfig().Management.IsEnabled() {
+		catalog = boardRuntime.Catalog(snapshot)
+	}
+	return config.NewScheduleEditor(loader, catalog, options, func(cfg *config.RootConfig) (config.PreparedConfig, error) {
+		power, err := scheduler.NewPowerSchedule(cfg.Scheduling, cfg.PowerManagement, defaultBrightness)
 		if err != nil {
-			return nil, err
+			return config.PreparedConfig{}, err
 		}
-		if initial.Matches(scheduling) {
-			rotation = initial
-		} else if !rotation.Matches(scheduling) {
-			next, err := compiler.Compile(scheduling, true)
+		nextSnapshot, nextRotation, nextOptions := snapshot, rotation, options
+		sameBoards := snapshot.Matches(cfg)
+		if !sameBoards {
+			nextSnapshot, err = boardRuntime.Prepare(snapshot, cfg)
 			if err != nil {
-				return nil, err
+				return config.PreparedConfig{}, err
 			}
-			rotation = next
 		}
-		plan := scheduler.SchedulePlan{Rotation: rotation, Power: powerPlan}
-		return func(applied func()) { plans.Submit(plan, applied) }, nil
+		if !sameBoards || !rotation.Matches(cfg.Scheduling) {
+			boards, alerts := nextSnapshot.Boards(), nextSnapshot.AlertBoards()
+			if len(boards) == 0 && len(alerts) == 0 && (len(cfg.Boards) != 0 || len(cfg.AlertBoards) != 0) {
+				return config.PreparedConfig{}, errors.New("no configured boards are available to display")
+			}
+			nextRotation, err = compiler.CompileRotation(cfg.Scheduling, cfg.Boards, boards, alerts, true)
+			if err != nil {
+				return config.PreparedConfig{}, err
+			}
+			if !sameBoards {
+				nextOptions = playlistBoardOptions(boards)
+			}
+		}
+		return config.PreparedConfig{
+			Boards: nextOptions,
+			Submit: func(applied func()) {
+				snapshot, rotation, options = nextSnapshot, nextRotation, nextOptions
+				plans.Submit(scheduler.SchedulePlan{Rotation: rotation, Power: power}, applied)
+			},
+		}, nil
 	})
 }
 
-func initializeRotation(ctx context.Context, appConfig *config.RootConfig, selected plugins.PluginList, power *scheduler.PowerController, report plugins.StartupErrorReporter, done plugins.StartupItemDone) (scheduler.StartupRotation, *scheduler.ScheduleCompiler, error) {
+func initializeRotation(ctx context.Context, appConfig *config.RootConfig, selected plugins.PluginList, power *scheduler.PowerController, report plugins.StartupErrorReporter, done plugins.StartupItemDone) (scheduler.StartupRotation, *rotationConfig, error) {
 	pluginData := plugins.LoadPlugins(selected, appConfig.Plugins, report, done)
 	slog.Info("plugins loaded")
 
@@ -172,6 +206,7 @@ func initializeRotation(ctx context.Context, appConfig *config.RootConfig, selec
 		Height: appConfig.Display.Height,
 	}
 	loadedDatasources := plugins.LoadDatasources(pluginData, appConfig.Datasources, report, done)
+	boardRuntime := plugins.NewBoardRuntime(pluginData, loadedDatasources, dims)
 	alertBoards, err := plugins.LoadAlertBoards(pluginData, appConfig.AlertBoards, loadedDatasources, dims, done)
 	if err != nil {
 		return scheduler.StartupRotation{}, nil, err
@@ -179,20 +214,27 @@ func initializeRotation(ctx context.Context, appConfig *config.RootConfig, selec
 	alertQueue := scheduler.NewAlertQueue(alertBoards, loadedDatasources)
 	scheduler.StartDatasourcePower(ctx, power, loadedDatasources)
 	datasourceMap := plugins.StartDatasources(ctx, loadedDatasources, report, done)
-	alertQueue = alertQueue.KeepStarted(datasourceMap)
+	boardRuntime.KeepStarted(datasourceMap)
+	alertQueue.KeepStarted(datasourceMap)
+	alertBoards = plugins.RunningAlertBoards(alertBoards, datasourceMap)
 	slog.Info("datasources started")
 
 	boards := plugins.LoadBoards(pluginData, appConfig.Boards, report, done)
 	plugins.WireDatasources(boards, datasourceMap, report)
 	initializedBoards := plugins.InitBoards(boards, dims, report, done)
-	compiler := scheduler.NewScheduleCompiler(appConfig.Boards, initializedBoards, appConfig.Datasources, loadedDatasources, datasourceMap)
-	plan, err := compiler.Compile(appConfig.Scheduling, false)
+	compiler := scheduler.NewRuntimeScheduleCompiler(appConfig.Datasources, loadedDatasources, datasourceMap)
+	plan, err := compiler.CompileRotation(appConfig.Scheduling, appConfig.Boards, initializedBoards, alertBoards, false)
 	if err != nil {
 		return scheduler.StartupRotation{}, nil, err
 	}
 	return scheduler.StartupRotation{
-		Boards: initializedBoards,
-		Plan:   plan,
-		Alerts: alertQueue,
-	}, compiler, nil
+		Boards:     initializedBoards,
+		Plan:       plan,
+		Alerts:     alertQueue,
+		AllowEmpty: len(appConfig.Boards) == 0 && len(appConfig.AlertBoards) == 0,
+	}, &rotationConfig{
+		runtime:  boardRuntime,
+		compiler: compiler,
+		snapshot: plugins.NewBoardSnapshot(appConfig, initializedBoards, alertBoards),
+	}, nil
 }

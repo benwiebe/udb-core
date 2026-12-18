@@ -2,20 +2,38 @@ package scheduler
 
 import (
 	"reflect"
+	"slices"
 	"sync/atomic"
 
 	"github.com/benwiebe/udb-core/internal/config"
+	"github.com/benwiebe/udb-core/internal/plugins"
 )
 
 // RotationPlan groups the selections that change together on a config reload.
 type RotationPlan struct {
-	playlists *PlaylistSchedule
-	overrides *BoardOverrideSchedule
-	config    config.SchedulingConfig
+	playlists     *PlaylistSchedule
+	overrides     *BoardOverrideSchedule
+	config        config.SchedulingConfig
+	boards        []plugins.BoardEntry
+	alerts        []plugins.AlertBoardEntry
+	managesBoards bool
 }
 
 func (p RotationPlan) Matches(scheduling config.SchedulingConfig) bool {
 	return reflect.DeepEqual(p.config, scheduling)
+}
+
+func (p RotationPlan) equivalent(other RotationPlan) bool {
+	return p.Matches(other.config) && p.managesBoards == other.managesBoards &&
+		(!p.managesBoards || (slices.EqualFunc(p.boards, other.boards, sameBoard) &&
+			slices.EqualFunc(p.alerts, other.alerts, sameAlertBinding)))
+}
+
+func sameBoard(a, b plugins.BoardEntry) bool {
+	if a.Instance != nil || b.Instance != nil {
+		return a.Instance == b.Instance && a.Config.ID == b.Config.ID && a.Config.DurationSeconds == b.Config.DurationSeconds
+	}
+	return reflect.DeepEqual(a.Config, b.Config) && samePluginInstance(a.Board, b.Board)
 }
 
 // SchedulePlan applies rotation and power settings from the same config save.
@@ -44,6 +62,10 @@ func NewScheduleUpdates() *ScheduleUpdates {
 // by the scheduler when it takes ownership of the plan.
 func (u *ScheduleUpdates) Submit(plan SchedulePlan, applied func()) {
 	u.next.Store(&scheduleUpdate{plan, applied})
+	u.notify()
+}
+
+func (u *ScheduleUpdates) notify() {
 	select {
 	case u.changed <- struct{}{}:
 	default:
@@ -52,9 +74,11 @@ func (u *ScheduleUpdates) Submit(plan SchedulePlan, applied func()) {
 
 // rotationReload is owned by the display loop and survives off-hours.
 type rotationReload struct {
-	updates *ScheduleUpdates
-	current *RotationPlan
-	power   *PowerController
+	updates      *ScheduleUpdates
+	current      *RotationPlan
+	power        *PowerController
+	alerts       *AlertQueue
+	legacyBoards []plugins.BoardEntry
 }
 
 func (r *rotationReload) rotationPending() bool {
@@ -62,7 +86,7 @@ func (r *rotationReload) rotationPending() bool {
 		return false
 	}
 	change := r.updates.next.Load()
-	return change != nil && (r.current == nil || !r.current.Matches(change.plan.Rotation.config))
+	return change != nil && (r.current == nil || !r.current.equivalent(change.plan.Rotation))
 }
 
 func (r *rotationReload) notifications() <-chan struct{} {
@@ -86,7 +110,7 @@ func (r *rotationReload) acceptPowerOnly() bool {
 		return false
 	}
 	change := r.updates.next.Load()
-	if change == nil || !r.current.Matches(change.plan.Rotation.config) ||
+	if change == nil || !r.current.equivalent(change.plan.Rotation) ||
 		!r.updates.next.CompareAndSwap(change, nil) {
 		return false
 	}
@@ -95,9 +119,20 @@ func (r *rotationReload) acceptPowerOnly() bool {
 }
 
 func (r *rotationReload) apply(change *scheduleUpdate) {
-	r.current = &change.plan.Rotation
 	if change.plan.Power != nil {
 		r.power.setSchedule(change.plan.Power)
+	}
+	plan := &change.plan.Rotation
+	if r.current == nil || !r.current.equivalent(*plan) {
+		routesChanged := r.current == nil || !r.current.managesBoards ||
+			!slices.EqualFunc(r.current.alerts, plan.alerts, sameAlertBinding)
+		r.current = plan
+		if plan.managesBoards {
+			r.legacyBoards = nil
+		}
+		if r.alerts != nil && plan.managesBoards && routesChanged {
+			r.alerts.replaceRoutes(plan.alerts)
+		}
 	}
 	if change.applied != nil {
 		change.applied()

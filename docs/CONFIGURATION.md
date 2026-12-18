@@ -19,11 +19,11 @@ UDB reads `config.json` from the working directory.
 
 ## Editing while UDB runs
 
-Save changes to `config.json` while UDB is running. The entire `scheduling` section reloads live, including playlists, conditions, board overrides, and the timezone. Use a default playlist to edit the all-day board order. The `power_management` section also reloads live. A timezone change updates playlist, off-hours, and brightness timing in the same save.
+Core validates changes to `boards`, `alert_boards`, `scheduling`, and `power_management` together when you save `config.json`. Use one file edit to update boards and their playlist or override references together. A timezone change updates playlist, off-hours, and brightness timing in the same transaction. Live board edits use plugins that configured successfully at startup and datasources that started successfully.
 
-A rotation edit cancels the current board visit after any in-progress render returns. The scheduler starts at the first eligible board in the playlist or override rotation selected at that time. Active alerts finish and queued alerts keep their order. A power-only edit preserves the current visit while the display stays awake. If off-hours now cover the current time, the display sleeps. Removing the active off-hours window wakes the display when no other window covers that time.
+A rotation edit waits for the current render to return and any active alert to finish. The scheduler then starts at the first eligible board in the selected rotation. Queued alerts retain their order for unchanged alert bindings. Removed or changed alert bindings drop their previously queued deliveries. With no eligible regular board, UDB displays black while it waits for an alert or a new rotation. A power-only edit preserves the current visit while the display stays awake. Changes apply during off-hours without waking the panel unless the power schedule now calls for it.
 
-Check the UDB log for `config reload applied`. `config reload queued` means the scheduler is waiting to take the change. If the file is incomplete, missing, or invalid, UDB keeps the running schedule and tries again on the next save. Changes to `display`, `plugins`, `datasources`, `boards`, `alert_boards`, or `management` require a restart. The `config reload requires restart` log names the affected sections. If one save includes both live changes and restart-required changes, the whole save waits for restart.
+Check the UDB log for `config reload applied`. `config reload queued` means the scheduler is waiting to take the change. If the file is incomplete, missing, or invalid, UDB keeps the running configuration and tries again on the next save. Changes to `display`, `plugins`, `datasources`, or `management` require a restart. The `config reload requires restart` log names the affected sections. If one save includes both live changes and restart-required changes, the whole save waits for restart.
 
 ## `management`
 
@@ -43,7 +43,11 @@ To disable management entirely, set `"management": { "enabled": false }`. Restar
 
 Open **Playlists** to create or rename playlists, add and reorder initialized boards, set visit lengths and weekly windows, and choose the default playlist. An empty duration uses the board’s configured duration. A duration of `0` uses the board type’s default behavior. Board instances need IDs in the top-level `boards` section before they can appear in the editor.
 
-**Save playlists** writes to the existing `config.json`. Core’s runtime account needs write access to its parent directory. **Saved · waiting for scheduler** means the edit is on disk and is waiting for the current render or alert to finish. The editor keeps existing playlist and visit conditions and standalone board overrides. If another tab or file editor saves first, **Reload** loads the newer config. Edits requiring a restart pause browser saves until you restart or revert them.
+Open **Boards** to add, edit, remove, or reorder regular boards and alert boards. Regular board order sets the fallback rotation. Choose from the board types provided by plugins configured at startup and compatible running datasources. Set an ID to make a regular board available to playlists and overrides. Use **Advanced configuration** to edit the board-specific settings as a raw JSON object.
+
+Use **Saved override rules** under **Boards** to select a target, set priority and visit length, and build conditions from fields exposed by running datasources. Before deleting a regular board, follow the **Playlists** link to remove its visits, then retarget or delete any override rules that use it. An intentionally empty regular rotation is allowed once its references are resolved.
+
+**Save boards** and **Save playlists** write to the existing `config.json`. Core’s runtime account needs write access to its parent directory. **Saved · waiting for scheduler** means the edit is on disk and awaiting scheduler acknowledgment. If another tab or file editor saves first, **Reload** loads the newer revision. Edits requiring a restart pause browser saves until you restart or revert them.
 
 ---
 

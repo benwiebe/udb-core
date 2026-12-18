@@ -90,7 +90,13 @@ export function PlaylistEditor() {
           const incoming = await readView(response)
           if (stopped || currentRevision.current !== revision) return
           setExternal(incoming.revision !== revision)
-          setView(saved => saved && ({ ...saved, applied: incoming.view.applied, reloadError: incoming.view.reloadError, restartFields: incoming.view.restartFields }))
+          setView(saved => saved && ({
+            ...saved,
+            applied: incoming.view.applied,
+            reloadError: incoming.view.reloadError,
+            restartFields: incoming.view.restartFields,
+            ...(incoming.revision === revision && { boards: incoming.view.boards }),
+          }))
         }
       } catch {
         // A later check can reconnect without disturbing the draft.

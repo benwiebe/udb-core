@@ -22,42 +22,52 @@ const (
 	configPollInterval = 2 * time.Second
 )
 
-type liveSettings struct{ scheduling, power any }
+type liveSettings struct{ scheduling, power, boards, alerts any }
 
 func settingsFrom(fields map[string]any) liveSettings {
-	return liveSettings{fields["scheduling"], fields["power_management"]}
+	return liveSettings{fields["scheduling"], fields["power_management"], fields["boards"], fields["alert_boards"]}
 }
 
 type configRevision = [sha256.Size]byte
+
+type PreparedConfig struct {
+	Boards []PlaylistBoardOption
+	Submit func(applied func())
+}
+
+type appliedConfig struct {
+	settings liveSettings
+	boards   []PlaylistBoardOption
+}
 
 // ScheduleEditor serializes config validation and scheduler submissions from
 // the browser and the file watcher. Only the scheduler acknowledges applies.
 type ScheduleEditor struct {
 	loader  *ConfigLoader
-	boards  []PlaylistBoardOption
-	prepare func(SchedulingConfig, PowerManagementConfig) (func(applied func()), error)
+	catalog BoardCatalog
+	prepare func(*RootConfig) (PreparedConfig, error)
 
 	mu        sync.Mutex
 	observed  configRevision
 	submitted liveSettings
 	rejected  string
-	applied   atomic.Pointer[liveSettings]
+	applied   atomic.Pointer[appliedConfig]
 }
 
-func NewScheduleEditor(loader *ConfigLoader, boards []PlaylistBoardOption, prepare func(SchedulingConfig, PowerManagementConfig) (func(applied func()), error)) *ScheduleEditor {
+func NewScheduleEditor(loader *ConfigLoader, catalog BoardCatalog, boards []PlaylistBoardOption, prepare func(*RootConfig) (PreparedConfig, error)) *ScheduleEditor {
 	initial := settingsFrom(loader.fields)
-	editor := &ScheduleEditor{loader: loader, boards: boards, prepare: prepare, observed: loader.revision, submitted: initial}
-	editor.applied.Store(&initial)
+	editor := &ScheduleEditor{loader: loader, catalog: catalog, prepare: prepare, observed: loader.revision, submitted: initial}
+	editor.applied.Store(&appliedConfig{initial, boards})
 	return editor
 }
 
 // submit records a validated config and queues it for the display loop. The caller holds mu.
-func (editor *ScheduleEditor) submit(revision configRevision, settings liveSettings, enqueue func(func())) {
+func (editor *ScheduleEditor) submit(revision configRevision, settings liveSettings, prepared PreparedConfig) {
 	editor.observed, editor.submitted, editor.rejected = revision, settings, ""
 	revisionID := hex.EncodeToString(revision[:6])
 	slog.Info("config reload queued", "revision", revisionID)
-	enqueue(func() {
-		editor.applied.Store(&settings)
+	prepared.Submit(func() {
+		editor.applied.Store(&appliedConfig{settings, prepared.Boards})
 		slog.Info("config reload applied", "revision", revisionID)
 	})
 }
@@ -99,13 +109,13 @@ func (editor *ScheduleEditor) Watch(ctx context.Context) {
 		if ctx.Err() != nil || reflect.DeepEqual(settings, editor.submitted) {
 			return
 		}
-		enqueue, err := editor.prepare(candidate.Scheduling, candidate.PowerManagement)
+		prepared, err := editor.prepare(candidate)
 		if err != nil {
 			editor.rejected = err.Error()
 			editLogger.Warn("config reload rejected", "err", err)
 			return
 		}
-		editor.submit(revision, settings, enqueue)
+		editor.submit(revision, settings, prepared)
 	}
 	err := watchFile(ctx, loader.configPath, inspect)
 	// kqueue enumerates children when opening a directory watch. An editor
@@ -131,7 +141,7 @@ func (editor *ScheduleEditor) Watch(ctx context.Context) {
 
 func (loader *ConfigLoader) restartFields(fields map[string]any) []string {
 	var changed []string
-	for _, field := range []string{"display", "plugins", "datasources", "boards", "alert_boards", "management"} {
+	for _, field := range []string{"display", "plugins", "datasources", "management"} {
 		if !reflect.DeepEqual(loader.fields[field], fields[field]) {
 			changed = append(changed, field)
 		}

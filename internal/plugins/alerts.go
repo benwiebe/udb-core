@@ -12,7 +12,11 @@ import (
 	"github.com/benwiebe/udb-plugin-library/types"
 )
 
+// AlertBinding identifies a runtime alert binding across configuration snapshots.
+type AlertBinding struct{ marker byte }
+
 type AlertBoardEntry struct {
+	Binding     *AlertBinding
 	Board       types.AlertBoard
 	Config      config.AlertBoardConfig
 	EventType   string
@@ -26,7 +30,7 @@ func LoadAlertBoards(pluginData PluginData, configs []config.AlertBoardConfig, s
 	entries := make([]AlertBoardEntry, 0, len(configs))
 	catalogs := make(map[string][]string)
 	for i, cfg := range configs {
-		entry, err := loadAlertBoard(pluginData, cfg, sources, catalogs, dims)
+		entry, err := resolveAlertBoard(pluginData, cfg, sources, catalogs, dims, nil, "")
 		done.report()
 		if err != nil {
 			return nil, fmt.Errorf("alert_boards[%d] (%s/%s): %w", i, cfg.Plugin, cfg.BoardID, err)
@@ -36,8 +40,8 @@ func LoadAlertBoards(pluginData PluginData, configs []config.AlertBoardConfig, s
 	return entries, nil
 }
 
-func loadAlertBoard(pluginData PluginData, cfg config.AlertBoardConfig, sources map[string]types.Datasource, catalogs map[string][]string, dims types.BoardDimensions) (AlertBoardEntry, error) {
-	entry := AlertBoardEntry{Config: cfg}
+func resolveAlertBoard(pluginData PluginData, cfg config.AlertBoardConfig, sources map[string]types.Datasource, catalogs map[string][]string, dims types.BoardDimensions, board types.AlertBoard, eventType string) (AlertBoardEntry, error) {
+	entry := AlertBoardEntry{Config: cfg, Board: board, EventType: eventType}
 	for _, bound := range []struct {
 		name string
 		raw  *int
@@ -61,22 +65,6 @@ func loadAlertBoard(pluginData PluginData, cfg config.AlertBoardConfig, sources 
 	if strings.TrimSpace(cfg.Datasource) == "" {
 		return entry, fmt.Errorf("datasource is required")
 	}
-	plugin, ok := pluginData.ById[cfg.Plugin].(library.UdbAlertBoardPlugin)
-	if !ok {
-		return entry, fmt.Errorf("plugin %q is unavailable or does not provide alert boards", cfg.Plugin)
-	}
-	factory := plugin.GetAlertBoardMap()[cfg.BoardID]
-	if factory == nil {
-		return entry, fmt.Errorf("unknown alert board %q", cfg.BoardID)
-	}
-	entry.Board = factory()
-	if err := entry.Board.Init(cfg.Config, dims); err != nil {
-		return entry, fmt.Errorf("initialize board: %w", err)
-	}
-	entry.EventType = entry.Board.AlertType()
-	if strings.TrimSpace(entry.EventType) == "" {
-		return entry, fmt.Errorf("board did not declare an alert type")
-	}
 	catalog, known := catalogs[cfg.Datasource]
 	if !known {
 		ds, exists := sources[cfg.Datasource]
@@ -89,6 +77,28 @@ func loadAlertBoard(pluginData PluginData, cfg config.AlertBoardConfig, sources 
 		}
 		catalog = source.AlertTypes()
 		catalogs[cfg.Datasource] = catalog
+	}
+	if entry.Board == nil {
+		plugin, ok := pluginData.ById[cfg.Plugin].(library.UdbAlertBoardPlugin)
+		if !ok {
+			return entry, fmt.Errorf("plugin %q is unavailable or does not provide alert boards", cfg.Plugin)
+		}
+		factory := plugin.GetAlertBoardMap()[cfg.BoardID]
+		if factory == nil {
+			return entry, fmt.Errorf("unknown alert board %q", cfg.BoardID)
+		}
+		entry.Board = factory()
+		entry.Binding = &AlertBinding{}
+		if entry.Board == nil {
+			return entry, fmt.Errorf("factory returned no alert board")
+		}
+		if err := entry.Board.Init(cfg.Config, dims); err != nil {
+			return entry, fmt.Errorf("initialize board: %w", err)
+		}
+		entry.EventType = entry.Board.AlertType()
+	}
+	if strings.TrimSpace(entry.EventType) == "" {
+		return entry, fmt.Errorf("board did not declare an alert type")
 	}
 	if !slices.Contains(catalog, entry.EventType) {
 		return entry, fmt.Errorf("datasource %q does not publish alert type %q", cfg.Datasource, entry.EventType)

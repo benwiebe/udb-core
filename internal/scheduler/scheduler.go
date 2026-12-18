@@ -36,7 +36,7 @@ func (r *boardRotation) stopBrightnessTimer() {
 }
 
 func (r *boardRotation) run(ctx context.Context, boards []plugins.BoardEntry, playlists *PlaylistSchedule, overrides *BoardOverrideSchedule) {
-	if r.reload != nil || r.alerts != nil || overrides != nil || (playlists != nil && playlists.conditional) {
+	if len(boards) == 0 || r.reload != nil || r.alerts != nil || overrides != nil || (playlists != nil && playlists.conditional) {
 		r.runWithConditions(ctx, boards, playlists, overrides)
 		return
 	}

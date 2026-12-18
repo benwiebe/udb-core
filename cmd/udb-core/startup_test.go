@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"image"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -193,7 +195,127 @@ func TestAlertSourceStartFailureDisablesItsBoards(t *testing.T) {
 	ds := &alertFixtureSource{eventType: fixtureAlertType, startErr: errors.New("unavailable")}
 	registered := plugins.PluginList{&alertFixturePlugin{ds, &alertFixtureBoard{}}}
 	result, _, err := initializeRotation(context.Background(), &cfg, registered, nil, nil, nil)
-	if err != nil || result.Alerts != nil || ds.publish == nil || ds.publish(fixtureEvent()) {
+	if err != nil || result.Alerts.HasRoutes() || ds.publish == nil || ds.publish(fixtureEvent()) {
 		t.Fatalf("failed datasource left an active alert route: %v, %v", result.Alerts, err)
 	}
+}
+
+type liveBoardFixturePlugin struct {
+	*alertFixturePlugin
+	frames map[string]image.Image
+}
+
+func (p *liveBoardFixturePlugin) GetBoardMap() map[string]types.BoardFactory {
+	factories := make(map[string]types.BoardFactory)
+	for id, frame := range p.frames {
+		factories[id] = func() types.Board { return &liveBoardFixture{id, frame} }
+	}
+	return factories
+}
+
+type liveBoardFixture struct {
+	id    string
+	frame image.Image
+}
+
+func (b *liveBoardFixture) GetId() string                                 { return b.id }
+func (b *liveBoardFixture) GetName() string                               { return b.id }
+func (*liveBoardFixture) GetSupportedDimensions() []types.BoardDimensions { return nil }
+func (*liveBoardFixture) GetType() types.BoardType                        { return types.BoardTypeStatic }
+func (*liveBoardFixture) GetDatasourceType() string                       { return "" }
+func (*liveBoardFixture) Init(json.RawMessage, types.Datasource, types.BoardDimensions) error {
+	return nil
+}
+func (b *liveBoardFixture) Render() image.Image { return b.frame }
+
+func (*alertFixtureSource) SchedulingFields() map[string]types.SchedulingField {
+	return map[string]types.SchedulingField{"active": {}}
+}
+func (*alertFixtureSource) SchedulingFacts() map[string]types.SchedulingFact {
+	return map[string]types.SchedulingFact{"active": {Value: true, ValidUntil: time.Now().Add(time.Minute)}}
+}
+
+func TestBoardEditorAppliesBoardOverrideAndFirstAlertRoute(t *testing.T) {
+	const initial = `{
+		"display":{"width":64,"height":32},
+		"datasources":[{"id":"local","plugin":"fixture","datasourceId":"source"}],
+		"boards":[{"id":"normal","plugin":"fixture","boardId":"normal","durationSeconds":30}]
+	}`
+	path := filepath.Join(t.TempDir(), "config.json")
+	if err := os.WriteFile(path, []byte(initial), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	loader := config.NewConfigLoaderWithPath(path)
+	if err := loader.Load(); err != nil {
+		t.Fatal(err)
+	}
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		normal := image.NewRGBA(image.Rect(0, 0, 64, 32))
+		alternate := image.NewRGBA(normal.Bounds())
+		alert := image.NewRGBA(normal.Bounds())
+		ds := &alertFixtureSource{eventType: fixtureAlertType}
+		plugin := &liveBoardFixturePlugin{
+			alertFixturePlugin: &alertFixturePlugin{ds, &alertFixtureBoard{frame: alert}},
+			frames:             map[string]image.Image{"normal": normal, "alternate": alternate},
+		}
+		plans := scheduler.NewScheduleUpdates()
+		display := &alertFixtureDisplay{}
+		editorReady := make(chan *config.ScheduleEditor, 1)
+		done := make(chan error, 1)
+		go func() {
+			splash := image.NewRGBA(normal.Bounds())
+			done <- scheduler.RunWithSplash(ctx, display, nil, func(bool, bool) image.Image { return splash }, nil, plans,
+				func(report plugins.StartupErrorReporter) (scheduler.StartupRotation, error) {
+					rotation, runtime, err := initializeRotation(ctx, loader.GetConfig(), plugins.PluginList{plugin}, nil, report, nil)
+					if err == nil {
+						editorReady <- newScheduleEditor(loader, runtime, plans, rotation.Plan, 0)
+					}
+					return rotation, err
+				})
+		}()
+		var editor *config.ScheduleEditor
+		select {
+		case editor = <-editorReady:
+		case err := <-done:
+			t.Fatalf("startup failed: %v", err)
+		}
+		synctest.Wait()
+		if ds.publish == nil || ds.publish(fixtureEvent()) || display.frames[len(display.frames)-1].image != normal {
+			t.Fatal("expected normal board and a registered publisher with no routes")
+		}
+		boardView, revision, err := editor.Boards()
+		if err != nil {
+			t.Fatal(err)
+		}
+		boardView.Boards = append(boardView.Boards, config.BoardEdit{BoardConfig: config.BoardConfig{
+			ID: "alternate", Plugin: "fixture", BoardId: "alternate", DurationSeconds: 5,
+		}})
+		boardView.AlertBoards = append(boardView.AlertBoards, config.AlertBoardEdit{AlertBoardConfig: config.AlertBoardConfig{
+			Plugin: "fixture", BoardID: "board", Datasource: "local",
+		}})
+		boardView.Overrides = append(boardView.Overrides, config.BoardOverrideEdit{BoardOverrideConfig: config.BoardOverrideConfig{
+			Board: "alternate", When: config.ConditionConfig{Datasource: "local", Field: "active", Equals: json.RawMessage("true")},
+		}})
+		if _, _, err := editor.SaveBoards(ctx, revision, boardView.BoardSettings); err != nil {
+			t.Fatal(err)
+		}
+		synctest.Wait()
+		playlistView, _, err := editor.Playlists()
+		if err != nil || !playlistView.Applied || len(playlistView.Boards) != 2 || playlistView.Boards[1].ID != "alternate" {
+			t.Fatalf("unexpected applied board choices: %+v, %v", playlistView, err)
+		}
+		if display.frames[len(display.frames)-1].image != alternate || !ds.publish(fixtureEvent()) {
+			t.Fatal("expected alternate board selected by saved rule and first live alert route")
+		}
+		synctest.Wait()
+		if display.frames[len(display.frames)-1].image != alert {
+			t.Fatal("alert did not render")
+		}
+		cancel()
+		if err := <-done; err != nil {
+			t.Fatal(err)
+		}
+	})
 }

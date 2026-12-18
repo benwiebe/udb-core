@@ -6,15 +6,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log/slog"
 	"os"
-	"path/filepath"
 	"reflect"
 	"strings"
 )
 
 var (
-	ErrConfigChanged    = errors.New("config.json changed. Reload the saved playlists before editing again.")
+	ErrConfigChanged    = errors.New("config.json changed. Reload the saved configuration before editing again.")
 	ErrConfigRestart    = errors.New("config.json contains changes that need a restart")
 	ErrConfigUnreadable = errors.New("config.json could not be read as a valid configuration")
 	ErrPlaylistInvalid  = errors.New("invalid playlist edit")
@@ -51,12 +49,9 @@ type PlaylistSettings struct {
 
 type PlaylistView struct {
 	PlaylistSettings
-	Boards        []PlaylistBoardOption `json:"boards"`
-	Timezone      string                `json:"timezone"`
-	Applied       bool                  `json:"applied"`
-	ReloadError   string                `json:"reloadError,omitempty"`
-	RestartFields []string              `json:"restartFields,omitempty"`
-	Warning       string                `json:"warning,omitempty"`
+	ConfigEditStatus
+	Boards   []PlaylistBoardOption `json:"boards"`
+	Timezone string                `json:"timezone"`
 }
 
 func (editor *ScheduleEditor) Playlists() (PlaylistView, string, error) {
@@ -78,21 +73,9 @@ func (editor *ScheduleEditor) SavePlaylists(ctx context.Context, expected string
 	editor.mu.Lock()
 	defer editor.mu.Unlock()
 	var empty PlaylistView
-	path := editor.loader.configPath
-	data, err := os.ReadFile(path)
+	current, fields, data, revision, err := editor.readForSave(expected)
 	if err != nil {
-		return empty, "", ErrConfigUnreadable
-	}
-	revision := sha256.Sum256(data)
-	if expected != etag(revision) {
-		return empty, "", ErrConfigChanged
-	}
-	current, fields, err := parseConfig(data)
-	if err != nil {
-		return empty, "", ErrConfigUnreadable
-	}
-	if restart := editor.loader.restartFields(fields); len(restart) > 0 {
-		return empty, "", fmt.Errorf("%w (%s)", ErrConfigRestart, strings.Join(restart, ", "))
+		return empty, "", err
 	}
 	next, err := mergePlaylists(current.Scheduling, edit)
 	if err != nil {
@@ -105,37 +88,22 @@ func (editor *ScheduleEditor) SavePlaylists(ctx context.Context, expected string
 	if err != nil {
 		return empty, "", err
 	}
-	candidate, fields, err := parseConfig(data)
+	candidate, fields, revision, warning, err := editor.commitEdit(ctx, data, revision, ErrPlaylistInvalid)
 	if err != nil {
 		return empty, "", err
 	}
-	enqueue, err := editor.prepare(candidate.Scheduling, candidate.PowerManagement)
-	if err != nil {
-		return empty, "", fmt.Errorf("%w: %v", ErrPlaylistInvalid, err)
-	}
-	durability, err := replaceConfig(ctx, path, data, revision)
-	if err != nil {
-		return empty, "", err
-	}
-	revision = sha256.Sum256(data)
-	editor.submit(revision, settingsFrom(fields), enqueue)
 	view := editor.playlistView(candidate, fields, revision)
-	if durability != nil {
-		slog.Warn("config directory sync failed after saving playlists", "err", durability)
-		view.Warning = "Playlists saved, but the filesystem could not confirm the write was durable."
-	}
+	view.Warning = warning
 	return view, etag(revision), nil
 }
 
 func (editor *ScheduleEditor) playlistView(cfg *RootConfig, fields map[string]any, revision configRevision) PlaylistView {
+	applied := editor.applied.Load()
 	view := PlaylistView{
 		PlaylistSettings: PlaylistSettings{DefaultPlaylist: cfg.Scheduling.DefaultPlaylist, Playlists: make([]PlaylistEdit, 0, len(cfg.Scheduling.Playlists))},
-		Boards:           editor.boards, Timezone: cfg.Scheduling.Timezone, RestartFields: editor.loader.restartFields(fields),
+		ConfigEditStatus: editor.editStatus(fields, revision, applied),
+		Boards:           applied.boards, Timezone: cfg.Scheduling.Timezone,
 	}
-	if revision == editor.observed {
-		view.ReloadError = editor.rejected
-	}
-	view.Applied = len(view.RestartFields) == 0 && reflect.DeepEqual(settingsFrom(fields), *editor.applied.Load())
 	for i, playlist := range cfg.Scheduling.Playlists {
 		entry := PlaylistEdit{
 			Source: &i, ID: playlist.ID, Priority: playlist.Priority, Conditional: playlist.When != nil,
@@ -228,56 +196,3 @@ func updatePlaylistDocument(data []byte, next SchedulingConfig) ([]byte, error) 
 	out, err := json.MarshalIndent(root, "", "  ")
 	return append(out, '\n'), err
 }
-
-// replaceConfig reports directory sync failures separately because the rename
-// has already committed the contents in that case.
-func replaceConfig(ctx context.Context, path string, data []byte, expected configRevision) (durability error, failure error) {
-	target, err := filepath.EvalSymlinks(path)
-	if err != nil {
-		return nil, err
-	}
-	info, err := os.Stat(target)
-	if err != nil {
-		return nil, err
-	}
-	parent := filepath.Dir(target)
-	dir, err := os.Open(parent)
-	if err != nil {
-		return nil, err
-	}
-	defer dir.Close()
-	tmp, err := os.CreateTemp(parent, ".udb-config-*")
-	if err != nil {
-		return nil, err
-	}
-	defer os.Remove(tmp.Name())
-	defer tmp.Close()
-	if _, err := tmp.Write(data); err != nil {
-		return nil, err
-	}
-	if err := tmp.Chmod(info.Mode().Perm()); err != nil {
-		return nil, err
-	}
-	if err := tmp.Sync(); err != nil {
-		return nil, err
-	}
-	if err := tmp.Close(); err != nil {
-		return nil, err
-	}
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	latest, err := os.ReadFile(path)
-	if err != nil || sha256.Sum256(latest) != expected {
-		return nil, ErrConfigChanged
-	}
-	if destination, err := filepath.EvalSymlinks(path); err != nil || destination != target {
-		return nil, ErrConfigChanged
-	}
-	if err := os.Rename(tmp.Name(), target); err != nil {
-		return nil, err
-	}
-	return dir.Sync(), nil
-}
-
-func etag(revision configRevision) string { return fmt.Sprintf(`"%x"`, revision) }

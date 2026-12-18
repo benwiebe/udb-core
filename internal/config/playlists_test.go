@@ -40,7 +40,7 @@ func testPlaylistLoader(t *testing.T) *ConfigLoader {
 func TestPlaylistSavePreservesConditionsAndAcknowledgesAfterPersisting(t *testing.T) {
 	loader := testPlaylistLoader(t)
 	var acknowledge func()
-	editor := NewScheduleEditor(loader, []PlaylistBoardOption{{ID: "abc"}, {ID: "xyz"}}, func(cfg SchedulingConfig, power PowerManagementConfig) (func(func()), error) {
+	editor := testScheduleEditor(loader, []PlaylistBoardOption{{ID: "abc"}, {ID: "xyz"}}, func(cfg SchedulingConfig, power PowerManagementConfig) (func(func()), error) {
 		if cfg.Playlists[0].Boards[0].Board != "xyz" || cfg.Timezone != "UTC" || len(power.OffHours) != 1 {
 			t.Fatalf("prepared schedule lost settings: %+v, %+v", cfg, power)
 		}
@@ -93,7 +93,7 @@ func TestPlaylistSavePreservesConditionsAndAcknowledgesAfterPersisting(t *testin
 
 func TestPlaylistSaveRefusesStaleAndRestartPendingEdits(t *testing.T) {
 	loader := testPlaylistLoader(t)
-	editor := NewScheduleEditor(loader, nil, func(SchedulingConfig, PowerManagementConfig) (func(func()), error) {
+	editor := testScheduleEditor(loader, nil, func(SchedulingConfig, PowerManagementConfig) (func(func()), error) {
 		t.Fatal("a refused edit reached validation")
 		return nil, nil
 	})
@@ -117,7 +117,7 @@ func TestPlaylistSaveRefusesStaleAndRestartPendingEdits(t *testing.T) {
 func TestPlaylistSaveRechecksFileAfterValidation(t *testing.T) {
 	loader := testPlaylistLoader(t)
 	changed := playlistFixture + "\n"
-	editor := NewScheduleEditor(loader, nil, func(SchedulingConfig, PowerManagementConfig) (func(func()), error) {
+	editor := testScheduleEditor(loader, nil, func(SchedulingConfig, PowerManagementConfig) (func(func()), error) {
 		if err := os.WriteFile(loader.configPath, []byte(changed), 0o640); err != nil {
 			t.Fatal(err)
 		}
@@ -131,4 +131,11 @@ func TestPlaylistSaveRechecksFileAfterValidation(t *testing.T) {
 	if data, err := os.ReadFile(loader.configPath); err != nil || string(data) != changed {
 		t.Fatalf("external edit was lost: %v", err)
 	}
+}
+
+func testScheduleEditor(loader *ConfigLoader, boards []PlaylistBoardOption, prepare func(SchedulingConfig, PowerManagementConfig) (func(func()), error)) *ScheduleEditor {
+	return NewScheduleEditor(loader, BoardCatalog{}, boards, func(cfg *RootConfig) (PreparedConfig, error) {
+		submit, err := prepare(cfg.Scheduling, cfg.PowerManagement)
+		return PreparedConfig{Boards: boards, Submit: submit}, err
+	})
 }

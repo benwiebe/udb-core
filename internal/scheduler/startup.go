@@ -20,9 +20,10 @@ const (
 
 // StartupRotation contains the initialized boards and schedules for display handoff.
 type StartupRotation struct {
-	Boards []plugins.BoardEntry
-	Plan   RotationPlan
-	Alerts *AlertQueue
+	Boards     []plugins.BoardEntry
+	Plan       RotationPlan
+	Alerts     *AlertQueue
+	AllowEmpty bool
 }
 
 type startupResult struct {
@@ -56,16 +57,27 @@ func RunWithSplash(ctx context.Context, d display.ScheduledDisplay, power *Power
 	go func() {
 		defer close(done)
 		var result *startupResult
-		runDisplaySchedule(ctx, d, power, reload, allowInitialization, func(active context.Context) {
+		takeReady := func() {
+			if result != nil {
+				return
+			}
+			select {
+			case initialized := <-ready:
+				result = &initialized
+				reload.takeStartup(result)
+			default:
+			}
+		}
+		runDisplaySchedule(ctx, d, power, reload, func() {
+			allowInitialization()
+			takeReady()
+		}, func(active context.Context) {
 			r := newBoardRotation(active, d, power)
 			defer r.stopBrightnessTimer()
+			takeReady()
 			if result == nil {
-				select {
-				case initialized := <-ready:
-					result = &initialized
-				default:
-					result = r.showStartup(active, splashFrame, allowInitialization, warnings, updates, ready)
-				}
+				result = r.showStartup(active, splashFrame, allowInitialization, warnings, updates, ready)
+				reload.takeStartup(result)
 			}
 			if result == nil || active.Err() != nil {
 				return
@@ -78,15 +90,19 @@ func RunWithSplash(ctx context.Context, d display.ScheduledDisplay, power *Power
 				r.holdFrame(active, nil, nil, draw)
 				return
 			}
-			if reload != nil || result.Alerts != nil || (result.Plan.playlists != nil && result.Plan.playlists.conditional) {
+			if result.AllowEmpty || reload != nil || result.Alerts.HasRoutes() || (result.Plan.playlists != nil && result.Plan.playlists.conditional) {
 				r.blank = image.NewGray(splashFrame(false).Bounds())
 			}
 			r.alerts = result.Alerts
 			r.reload = reload
-			if reload != nil && reload.current == nil {
-				reload.current = &result.Plan
+			plan, boards := &result.Plan, result.Boards
+			if reload != nil {
+				plan, boards = reload.current, reload.legacyBoards
 			}
-			r.run(active, result.Boards, result.Plan.playlists, result.Plan.overrides)
+			if plan.managesBoards {
+				boards = plan.boards
+			}
+			r.run(active, boards, plan.playlists, plan.overrides)
 		})
 	}()
 
@@ -108,7 +124,11 @@ func RunWithSplash(ctx context.Context, d display.ScheduledDisplay, power *Power
 		<-done
 		return nil
 	}
-	if result.err == nil && len(result.Boards) == 0 && result.Alerts == nil {
+	hasBoards := len(result.Boards) > 0
+	if result.Plan.managesBoards {
+		hasBoards = len(result.Plan.boards) > 0 || len(result.Plan.alerts) > 0
+	}
+	if result.err == nil && !result.AllowEmpty && !hasBoards && !result.Alerts.HasRoutes() {
 		result.err = errors.New("no boards to display")
 	}
 	if result.err != nil {
@@ -116,13 +136,38 @@ func RunWithSplash(ctx context.Context, d display.ScheduledDisplay, power *Power
 	} else {
 		slog.Info("display loop started")
 	}
+	startupErr := result.err
 	ready <- result
-	if result.err != nil {
+	if plans != nil {
+		// Let the display loop take ownership while the display is asleep.
+		plans.notify()
+	}
+	if startupErr != nil {
 		wait(ctx, startupFailureDuration)
 		cancel()
 	}
 	<-done
-	return result.err
+	return startupErr
+}
+
+func (r *rotationReload) takeStartup(result *startupResult) {
+	if r == nil || result == nil || result.err != nil {
+		return
+	}
+	if r.current == nil {
+		plan := result.Plan
+		r.current = &plan
+	}
+	r.alerts = result.Alerts
+	if r.current.managesBoards {
+		if r.alerts != nil {
+			r.alerts.replaceRoutes(r.current.alerts)
+		}
+	} else {
+		r.legacyBoards = result.Boards
+	}
+	result.Plan = RotationPlan{}
+	result.Boards = nil
 }
 
 func (r *boardRotation) renderStartup(ctx context.Context, frame image.Image) {

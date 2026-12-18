@@ -8,9 +8,14 @@ import (
 	"github.com/benwiebe/udb-plugin-library/types"
 )
 
+// BoardInstance identifies an initialized regular board across configuration snapshots.
+type BoardInstance struct{ datasourceType string }
+
 // BoardEntry holds a resolved board with its config and wired datasource.
 type BoardEntry struct {
+	Instance   *BoardInstance
 	Board      types.Board
+	Name       string
 	Config     config.BoardConfig
 	Datasource types.Datasource
 }
@@ -43,8 +48,13 @@ func LoadBoards(pluginData PluginData, boardConfigs config.BoardsConfig, report 
 			continue
 		}
 		b := factory()
-
-		boards = append(boards, BoardEntry{Board: b, Config: boardConfig})
+		if b == nil {
+			slog.Error("factory returned no board", "plugin", plugin.GetName(), "board", boardConfig.BoardId)
+			report.notify()
+			done.report()
+			continue
+		}
+		boards = append(boards, BoardEntry{Instance: &BoardInstance{datasourceType: b.GetDatasourceType()}, Board: b, Config: boardConfig})
 	}
 	return boards
 }
@@ -99,6 +109,7 @@ func InitBoards(boards []BoardEntry, dims types.BoardDimensions, report StartupE
 			done.report()
 			continue
 		}
+		entry.Name = entry.Board.GetName()
 		initialized = append(initialized, entry)
 		done.report()
 	}

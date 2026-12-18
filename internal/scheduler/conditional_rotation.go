@@ -14,6 +14,9 @@ const schedulingFactsInterval = time.Second
 
 func (r *boardRotation) runWithConditions(ctx context.Context, boards []plugins.BoardEntry, playlists *PlaylistSchedule, overrides *BoardOverrideSchedule) {
 	if r.alerts != nil {
+		if r.reload != nil {
+			r.reload.alerts = r.alerts
+		}
 		r.alerts.open(ctx, r.power)
 		defer r.alerts.close()
 		r.alertChecks = r.alerts.ready
@@ -27,10 +30,13 @@ func (r *boardRotation) runWithConditions(ctx context.Context, boards []plugins.
 			r.syncBrightness(ctx)
 			if plan := r.reload.current; plan != nil {
 				playlists, overrides = plan.playlists, plan.overrides
+				if plan.managesBoards {
+					boards = plan.boards
+				}
 			}
 		}
 		r.runPlan(ctx, boards, playlists, overrides)
-		if !r.reload.rotationPending() {
+		if r.reload == nil {
 			return
 		}
 	}

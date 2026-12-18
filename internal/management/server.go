@@ -104,6 +104,7 @@ func newHandler(power *scheduler.PowerController, editor func() *config.Schedule
 	mux.HandleFunc("GET /api/status", writeStatus)
 	if editor != nil {
 		registerPlaylists(mux, editor)
+		registerBoards(mux, editor)
 	}
 	mux.HandleFunc("PUT /api/power/override", func(w http.ResponseWriter, r *http.Request) {
 		var body struct {

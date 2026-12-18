@@ -144,10 +144,18 @@ func TestReloadDuringOffHoursAppliesForNextWake(t *testing.T) {
 		power := testOffHours(t, "UTC", config.WeeklyWindowConfig{Start: "00:00", End: "00:01"})
 		next := image.NewGray(image.Rect(0, 0, 1, 1))
 		d := &alertTestDisplay{labels: map[image.Image]string{blankImg: "old", next: "new"}}
-		boards := []plugins.BoardEntry{makeEntry(&fakeDynamicBoard{frameDuration: time.Hour}, 0), makeEntry(&fakeAnimatedBoard{
+		boards := []plugins.BoardEntry{makeEntry(&fakeAnimatedBoard{
 			frames: types.Animation{{Img: next, Duration: time.Hour}},
 		}, 60)}
-		boards[0].Config.ID, boards[1].Config.ID = "old", "new"
+		compiler := NewScheduleCompiler(nil, nil, nil, nil, nil)
+		empty, err := compiler.CompileRotation(config.SchedulingConfig{}, nil, nil, nil, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		replacement, err := compiler.CompileRotation(config.SchedulingConfig{}, playlistBoardConfigs(boards), boards, nil, true)
+		if err != nil {
+			t.Fatal(err)
+		}
 		updates := NewScheduleUpdates()
 		ctx, cancel := context.WithCancel(context.Background())
 		defer cancel()
@@ -155,12 +163,12 @@ func TestReloadDuringOffHoursAppliesForNextWake(t *testing.T) {
 		go func() {
 			done <- RunWithSplash(ctx, d, NewPowerController(power), func(bool, bool) image.Image { return blankImg }, nil, updates,
 				func(plugins.StartupErrorReporter) (StartupRotation, error) {
-					return StartupRotation{Boards: boards}, nil
+					return StartupRotation{Plan: empty, AllowEmpty: true}, nil
 				})
 		}()
 		synctest.Wait()
 		applied := false
-		updates.Submit(testReloadPlan(t, boards, "new"), func() { applied = true })
+		updates.Submit(SchedulePlan{Rotation: replacement}, func() { applied = true })
 		synctest.Wait()
 		if !applied {
 			t.Error("reload was not acknowledged during off-hours")
@@ -171,6 +179,42 @@ func TestReloadDuringOffHoursAppliesForNextWake(t *testing.T) {
 			t.Fatal(err)
 		}
 		want := []displayEvent{{"sleep", start}, {"wake", start.Add(time.Minute)}, {"new", start.Add(time.Minute)}}
+		if !slices.Equal(d.events, want) {
+			t.Fatalf("frames %v, want %v", d.events, want)
+		}
+	})
+}
+
+func TestReloadReplacesFallbackWithoutScheduleChange(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		start := time.Now().UTC()
+		next := image.NewGray(image.Rect(0, 0, 1, 1))
+		d := &alertTestDisplay{labels: map[image.Image]string{blankImg: "old", next: "new"}}
+		oldBoards := []plugins.BoardEntry{makeEntry(&fakeDynamicBoard{frameDuration: time.Hour}, 0)}
+		newBoards := []plugins.BoardEntry{makeEntry(&fakeAnimatedBoard{
+			frames: types.Animation{{Img: next, Duration: time.Hour}},
+		}, 60)}
+		compiler := NewScheduleCompiler(nil, nil, nil, nil, nil)
+		compile := func(boards []plugins.BoardEntry) RotationPlan {
+			plan, err := compiler.CompileRotation(config.SchedulingConfig{}, playlistBoardConfigs(boards), boards, nil, false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return plan
+		}
+		initial, replacement := compile(oldBoards), compile(newBoards)
+		updates := NewScheduleUpdates()
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		go func() {
+			r := boardRotation{display: d, reload: &rotationReload{updates: updates, current: &initial}}
+			r.run(ctx, nil, nil, nil)
+		}()
+		synctest.Wait()
+		time.Sleep(time.Second)
+		updates.Submit(SchedulePlan{Rotation: replacement}, nil)
+		synctest.Wait()
+		want := []displayEvent{{"old", start}, {"new", start.Add(time.Second)}}
 		if !slices.Equal(d.events, want) {
 			t.Fatalf("frames %v, want %v", d.events, want)
 		}

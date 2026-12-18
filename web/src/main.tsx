@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
+import { BoardsEditor } from './boards'
 import { PlaylistEditor } from './playlists'
 import './style.css'
 
@@ -36,7 +37,9 @@ function PowerGlyph({ off }: { off: boolean }) {
 }
 
 function App() {
-  const [playlistPage, setPlaylistPage] = useState(window.location.hash === '#playlists')
+  const [page, setPage] = useState(window.location.hash)
+  const playlistPage = page === '#playlists'
+  const boardsPage = page === '#boards'
   const [status, setStatus] = useState<DisplayStatus>()
   const [connected, setConnected] = useState<boolean>()
   const [saving, setSaving] = useState(false)
@@ -45,7 +48,7 @@ function App() {
   const generation = useRef(0)
 
   useEffect(() => {
-    const navigate = () => setPlaylistPage(window.location.hash === '#playlists')
+    const navigate = () => setPage(window.location.hash)
     window.addEventListener('hashchange', navigate)
     return () => window.removeEventListener('hashchange', navigate)
   }, [])
@@ -118,11 +121,12 @@ function App() {
         </span>
       </header>
       <nav className="page-nav" aria-label="Main navigation">
-        <a href="#now" aria-current={!playlistPage ? 'page' : undefined}>Now</a>
+        <a href="#now" aria-current={!playlistPage && !boardsPage ? 'page' : undefined}>Now</a>
         <a href="#playlists" aria-current={playlistPage ? 'page' : undefined}>Playlists</a>
+        <a href="#boards" aria-current={boardsPage ? 'page' : undefined}>Boards</a>
       </nav>
 
-      {playlistPage ? <PlaylistEditor /> : <section aria-labelledby="heading" className="controls">
+      {boardsPage ? <BoardsEditor /> : playlistPage ? <PlaylistEditor /> : <section aria-labelledby="heading" className="controls">
         <h1 id="heading">Display control</h1>
         <div className="panel">
           <div className="panel-status">

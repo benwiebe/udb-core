@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"log/slog"
+	"reflect"
 	"slices"
 	"sync"
 	"time"
@@ -33,25 +34,14 @@ type AlertQueue struct {
 
 // NewAlertQueue registers publishers before datasource Start is called.
 func NewAlertQueue(boards []plugins.AlertBoardEntry, sources map[string]types.Datasource) *AlertQueue {
-	if len(boards) == 0 {
-		return nil
-	}
-	q := &AlertQueue{
-		routes: make(map[string]map[string][]plugins.AlertBoardEntry),
-		ready:  make(chan struct{}, 1),
-	}
-	for _, board := range boards {
-		byType := q.routes[board.Config.Datasource]
-		if byType == nil {
-			byType = make(map[string][]plugins.AlertBoardEntry)
-			q.routes[board.Config.Datasource] = byType
+	q := &AlertQueue{ready: make(chan struct{}, 1)}
+	q.replaceRoutes(boards)
+	for id, source := range sources {
+		if publisher, ok := source.(types.AlertDatasource); ok {
+			publisher.SetAlertPublisher(func(event types.AlertEvent) bool {
+				return q.publish(id, event)
+			})
 		}
-		byType[board.EventType] = append(byType[board.EventType], board)
-	}
-	for id := range q.routes {
-		sources[id].(types.AlertDatasource).SetAlertPublisher(func(event types.AlertEvent) bool {
-			return q.publish(id, event)
-		})
 	}
 	return q
 }
@@ -68,10 +58,64 @@ func (q *AlertQueue) KeepStarted(sources map[string]types.Datasource) *AlertQueu
 			delete(q.routes, id)
 		}
 	}
-	if len(q.routes) == 0 {
-		return nil
-	}
 	return q
+}
+
+func (q *AlertQueue) HasRoutes() bool {
+	if q == nil {
+		return false
+	}
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	return len(q.routes) > 0
+}
+
+func sameAlertBinding(a, b plugins.AlertBoardEntry) bool {
+	if a.EventType != b.EventType || a.MinDuration != b.MinDuration || a.MaxDuration != b.MaxDuration ||
+		a.Config.Datasource != b.Config.Datasource {
+		return false
+	}
+	if a.Binding != nil || b.Binding != nil {
+		return a.Binding == b.Binding
+	}
+	return reflect.DeepEqual(a.Config, b.Config) && samePluginInstance(a.Board, b.Board)
+}
+
+// samePluginInstance avoids inspecting mutable fields in running plugins.
+func samePluginInstance(a, b any) bool {
+	typeA := reflect.TypeOf(a)
+	return typeA == reflect.TypeOf(b) && (typeA == nil || (reflect.ValueOf(a).Comparable() && reflect.ValueOf(b).Comparable() && a == b))
+}
+
+func (q *AlertQueue) replaceRoutes(boards []plugins.AlertBoardEntry) {
+	routes := make(map[string]map[string][]plugins.AlertBoardEntry)
+	for _, board := range boards {
+		byType := routes[board.Config.Datasource]
+		if byType == nil {
+			byType = make(map[string][]plugins.AlertBoardEntry)
+			routes[board.Config.Datasource] = byType
+		}
+		byType[board.EventType] = append(byType[board.EventType], board)
+	}
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	q.routes = routes
+	for i := range q.pending {
+		pending := &q.pending[i]
+		var retained []plugins.AlertBoardEntry
+		for _, target := range pending.targets {
+			next := routes[target.Config.Datasource][pending.event.Type]
+			if slices.ContainsFunc(next, func(candidate plugins.AlertBoardEntry) bool {
+				return sameAlertBinding(target, candidate)
+			}) {
+				retained = append(retained, target)
+			}
+		}
+		pending.targets = retained
+	}
+	q.pending = slices.DeleteFunc(q.pending, func(pending queuedAlert) bool {
+		return len(pending.targets) == 0
+	})
 }
 
 func (q *AlertQueue) open(ctx context.Context, power *PowerController) {
@@ -162,7 +206,11 @@ func (r *boardRotation) runAlerts(ctx context.Context) bool {
 		r.selectionChecks, r.alertChecks, r.checkVisit = selectionChecks, alertChecks, nil
 	}()
 	shown := false
-	for queued, ok := r.alerts.next(); ok; queued, ok = r.alerts.next() {
+	for !r.reload.rotationPending() {
+		queued, ok := r.alerts.next()
+		if !ok {
+			break
+		}
 		for _, target := range queued.targets {
 			event := queued.event
 			if !awake() || !time.Now().Before(event.ExpiresAt) {
@@ -192,9 +240,6 @@ func (r *boardRotation) runAlerts(ctx context.Context) bool {
 			})
 			cancel()
 			shown = true
-		}
-		if r.reload.rotationPending() {
-			break
 		}
 	}
 	return shown

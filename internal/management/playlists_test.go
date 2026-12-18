@@ -21,8 +21,8 @@ func TestPlaylistAPIRequiresRevisionAndHidesPrivateConfig(t *testing.T) {
 	if err := loader.Load(); err != nil {
 		t.Fatal(err)
 	}
-	editor := config.NewScheduleEditor(loader, nil, func(config.SchedulingConfig, config.PowerManagementConfig) (func(func()), error) {
-		return func(applied func()) { applied() }, nil
+	editor := config.NewScheduleEditor(loader, config.BoardCatalog{}, nil, func(*config.RootConfig) (config.PreparedConfig, error) {
+		return config.PreparedConfig{Submit: func(applied func()) { applied() }}, nil
 	})
 	handler := newHandler(scheduler.NewPowerController(nil), func() *config.ScheduleEditor { return editor })
 	url := "http://" + testHost + "/api/playlists"

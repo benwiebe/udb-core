@@ -114,3 +114,23 @@ button:disabled { cursor: default; opacity: 0.58; }
 @media (min-width: 500px) {
   .actions { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
+
+.boards-editor h2 { margin: 0; font-size: 1.12rem; }
+.boards-row, .board-condition { display: grid; gap: 10px; }
+.boards-editor details label { margin-top: 8px; }
+.boards-editor summary { cursor: pointer; color: var(--muted); font-size: 0.85rem; }
+.boards-editor textarea {
+  width: 100%; min-width: 0; border-radius: 8px; border: 1px solid #46524b;
+  color: #e9f0e9; background: #121817; font: 400 0.95rem monospace; padding: 8px 10px; resize: vertical;
+}
+.boards-editor textarea:focus-visible { outline: 2px solid var(--mint); outline-offset: 2px; }
+.boards-dependencies p { margin: 2px 0; }
+.boards-dependencies a { color: var(--mint); }
+.board-condition { border-left: 1px solid var(--line); padding-left: 10px; }
+.board-condition-child { display: grid; justify-items: stretch; gap: 4px; }
+.board-condition-child > button { justify-self: end; }
+.board-condition > button { justify-self: start; }
+@media (max-width: 420px) {
+  .boards-fields { grid-template-columns: minmax(0, 1fr); }
+}
+.boards-row h3 { margin: 0; font-size: 0.95rem; }

@@ -1,8 +1,12 @@
 # Roadmap
 
-This document tracks proposed enhancements, not a commitment to implement every design as written. Current features include scheduled playlists and overrides, alert boards, startup progress, weekly display sleep and brightness schedules, and an HTTP display preview. See [Configuration](CONFIGURATION.md) and [Plugin Authoring](PLUGIN_AUTHORING.md) for supported behavior.
+Current features include scheduled playlists and overrides, alert boards, startup progress, weekly display sleep and brightness schedules, an HTTP display preview, and browser power controls and editors for playlists, regular and alert boards, and fact-based overrides. See [Configuration](CONFIGURATION.md) and [Plugin Authoring](PLUGIN_AUTHORING.md) for supported behavior.
 
 Proposed plugin-facing interfaces and types belong in `udb-plugin-library`. Core owns runtime policy, configuration, and wiring through those contracts.
+
+## Board instance management
+
+The Boards screen supports adding, removing, and replacing regular and alert boards and building override rules from running datasource fields. See [configuration management](CONFIG_MANAGEMENT_DESIGN.md#live-board-instance-editing) for the save and scheduler handoff.
 
 ---
 
@@ -25,10 +29,12 @@ Changing which plugins are compiled in requires a new Core executable. [Scheduli
 
 ## On-Device Web Management UI
 
-An embedded LAN-only web server for managing UDB without SSH.
+Core ships an embedded web UI for trusted home networks. The Now screen provides temporary power overrides. The Boards and Playlists screens save to `config.json` and report when the scheduler applies the changes. [Using the management UI](CONFIGURATION.md#management)
 
-### Core Features
-- **Live Config Editing** will save changes to `config.json` and report whether UDB applied them, rejected them, or needs a restart. See [Configuration Hot Reload](#configuration-hot-reload).
+### Planned features
+
+- **Configuration editing.** Add browser editing for weekly off-hours and brightness windows.
+- **Now playback controls.** Add manual controls for holding or advancing a board visit.
 - **Package Upload:** Web-based upload for plugin updates, with installation and restart handled outside the unprivileged Core process.
 - **Live Display Preview:** Integrate the existing HTTP display's live PNG stream into the management UI, including when using a hardware display.
 - **System Status & Operations Dashboard:** Real-time view of active rotation, current showing board, display power state (Active / Dimmed / Sleep), CPU load, memory, and board temperature.
@@ -98,11 +104,10 @@ type Controllable interface {
 
 ## Configuration Hot Reload
 
-[Local scheduling and power edits](CONFIGURATION.md#editing-while-udb-runs) reload from `config.json`. The [configuration management design](CONFIG_MANAGEMENT_DESIGN.md) describes the planned browser editor and its temporary display power control.
+[Local board, alert board, scheduling, and power edits](CONFIGURATION.md#editing-while-udb-runs) reload from `config.json`. The Boards and Playlists editors share that validation and scheduler handoff. The [configuration management design](CONFIG_MANAGEMENT_DESIGN.md) describes both paths.
 
 ### Follow-up work
 
-- **Board instances.** Initialize and wire changed or added boards before switching the rotation. Define cleanup for replaced or removed boards given the current `Init`-only lifecycle. Reject a failed replacement and keep the old rotation. Startup currently logs and skips some board failures.
 - **Datasources and plugin settings.** Give replacement datasources their own cancellable lifetimes and account for shutdown, startup failures, and rewiring. Define how to validate and apply plugin settings safely because `Configure` operates on registered plugin instances.
 - **Display settings.** Handle backend replacement and recovery after a failed reopen. The HTTP worker releases its listener on close. Changing panel dimensions requires reinitializing boards with the new dimensions.
 

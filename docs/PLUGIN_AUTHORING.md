@@ -92,7 +92,13 @@ type Board interface {
 
 - **`GetSupportedDimensions()`** — return an empty slice to indicate the board handles any size. Otherwise list the panel dimensions you natively support (e.g. `{Width: 64, Height: 32}`). UDB uses this for future auto-scaling.
 - **`GetDatasourceType()`** — return a type string matching your datasource's `GetType()`, or `""` if the board needs no datasource. See [Type String Convention](#type-string-convention).
-- **`Init()`** — parse your board config from `config` (JSON), store the datasource for use in `Render()`, and use `dimensions` to pre-compute any layout values (font sizes, image buffers, drawing coordinates) that depend on the display size. The display dimensions never change after `Init()` returns. Return a non-nil error to decline initialization (the board will be skipped with a warning).
+- **`Init()`** — parse your board config from `config` (JSON), store the datasource for use in `Render()`, and use `dimensions` to pre-compute layout values such as font sizes and drawing coordinates. Core initializes each instance once. A live edit can initialize a replacement while the existing instance still renders. Return a non-nil error to decline initialization. At startup Core skips that instance. During a live edit Core rejects the candidate.
+
+Core can ask a fresh regular board for its datasource type before calling
+`Init()`. Keep configuration and render state on the instance, and release
+temporary resources before returning from `Init()`. Board interfaces have
+no teardown method, so a board removed from a live rotation must be able to
+release its state when Core drops its references.
 
 ### Storing and Using a Datasource
 
@@ -322,7 +328,8 @@ detection criteria, such as a flyover radius, on the datasource.
 Implement `udb_plugin_library.UdbAlertBoardPlugin` with `GetAlertBoardMap()`
 to expose alert board factories. Each `types.AlertBoard` declares the type it consumes through
 `AlertType()`. Its `Init` receives presentation config and display
-dimensions. Its `PrepareAlert` receives one event snapshot per visit. Decode
+dimensions and can run during a live edit on a fresh instance. Its
+`PrepareAlert` receives one event snapshot per visit. Decode
 and validate the payload there and return a `types.AlertRenderer` that uses that snapshot.
 Return an error if the payload cannot be rendered.
 

@@ -41,8 +41,8 @@ func NewSchedules(scheduling config.SchedulingConfig, configured config.BoardsCo
 	return plan.playlists, plan.overrides, err
 }
 
-// ScheduleCompiler retains the running instances and a snapshot of their fact
-// catalogs so a reload can compile independently of rendering and fact reads.
+// ScheduleCompiler snapshots datasource fact catalogs so a reload can compile
+// independently of rendering and fact reads.
 type ScheduleCompiler struct {
 	configured  config.BoardsConfig
 	initialized []plugins.BoardEntry
@@ -52,16 +52,34 @@ type ScheduleCompiler struct {
 func NewScheduleCompiler(configured config.BoardsConfig, initialized []plugins.BoardEntry, datasources config.DatasourcesConfig,
 	loaded, started map[string]types.Datasource,
 ) *ScheduleCompiler {
-	return &ScheduleCompiler{configured, initialized, schedulingCatalog(datasources, loaded, started)}
+	compiler := NewRuntimeScheduleCompiler(datasources, loaded, started)
+	compiler.configured, compiler.initialized = configured, initialized
+	return compiler
+}
+
+// NewRuntimeScheduleCompiler builds a compiler for CompileRotation without
+// retaining any board instances.
+func NewRuntimeScheduleCompiler(datasources config.DatasourcesConfig, loaded, started map[string]types.Datasource) *ScheduleCompiler {
+	return &ScheduleCompiler{catalog: schedulingCatalog(datasources, loaded, started)}
 }
 
 func (c *ScheduleCompiler) Compile(scheduling config.SchedulingConfig, reloading bool) (RotationPlan, error) {
+	return c.compile(scheduling, c.configured, c.initialized, nil, reloading, false)
+}
+
+// CompileRotation builds the complete runtime selection for a configuration.
+func (c *ScheduleCompiler) CompileRotation(scheduling config.SchedulingConfig, configured config.BoardsConfig, initialized []plugins.BoardEntry, alerts []plugins.AlertBoardEntry, reloading bool) (RotationPlan, error) {
+	return c.compile(scheduling, configured, initialized, alerts, reloading, true)
+}
+
+func (c *ScheduleCompiler) compile(scheduling config.SchedulingConfig, configured config.BoardsConfig, initialized []plugins.BoardEntry, alerts []plugins.AlertBoardEntry, reloading, managesBoards bool) (RotationPlan, error) {
+	initialized = slices.Clone(initialized)
 	sources := &schedulingSources{catalog: c.catalog, resolved: make(map[string]schedulingSource)}
-	playlists, err := newPlaylistSchedule(scheduling, c.configured, c.initialized, sources)
+	playlists, err := newPlaylistSchedule(scheduling, configured, initialized, sources)
 	if err != nil {
 		return RotationPlan{}, fmt.Errorf("invalid playlist schedule: %w", err)
 	}
-	overrides, err := newBoardOverrideSchedule(scheduling.BoardOverrides, c.configured, c.initialized, sources, reloading)
+	overrides, err := newBoardOverrideSchedule(scheduling.BoardOverrides, configured, initialized, sources, reloading)
 	if err != nil {
 		return RotationPlan{}, fmt.Errorf("invalid board override schedule: %w", err)
 	}
@@ -71,7 +89,10 @@ func (c *ScheduleCompiler) Compile(scheduling config.SchedulingConfig, reloading
 	if overrides != nil {
 		overrides.sources = sources.providers
 	}
-	return RotationPlan{playlists: playlists, overrides: overrides, config: scheduling}, nil
+	return RotationPlan{
+		playlists: playlists, overrides: overrides, config: scheduling,
+		boards: initialized, alerts: slices.Clone(alerts), managesBoards: managesBoards,
+	}, nil
 }
 
 // NewPlaylistSchedule resolves playlist references against initialized boards.

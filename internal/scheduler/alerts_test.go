@@ -226,3 +226,41 @@ func TestAlertQueueRejectsInvalidEventsAndReclaimsExpiredCapacity(t *testing.T) 
 		}
 	})
 }
+
+func TestAlertRouteReloadKeepsOnlyPreviouslyQueuedUnchangedTargets(t *testing.T) {
+	source := &testAlertSource{}
+	sources := map[string]types.Datasource{"source": source}
+	queue := NewAlertQueue(nil, sources).KeepStarted(sources)
+	queue.open(context.Background(), nil)
+	defer queue.close()
+	event := testEvent(time.Second, time.Minute, `1`)
+	if source.publish == nil || source.publish(event) {
+		t.Fatal("expected a registered publisher to reject events with no routes")
+	}
+	entry := func(id string) plugins.AlertBoardEntry {
+		return plugins.AlertBoardEntry{
+			Board:     &testAlertBoard{},
+			Config:    config.AlertBoardConfig{BoardID: id, Datasource: "source"},
+			EventType: event.Type,
+		}
+	}
+	retained, removed, added := entry("retained"), entry("removed"), entry("added")
+	queue.replaceRoutes([]plugins.AlertBoardEntry{removed, retained})
+	if !source.publish(event) || !source.publish(testEvent(time.Second, time.Minute, `2`)) {
+		t.Fatal("expected both events to be queued")
+	}
+	queue.replaceRoutes([]plugins.AlertBoardEntry{added, retained})
+	for _, want := range []string{"1", "2"} {
+		next, ok := queue.next()
+		if !ok || string(next.event.Payload) != want || len(next.targets) != 1 || next.targets[0].Config.BoardID != "retained" {
+			t.Fatalf("expected event %s to retain only the unchanged target, got %+v", want, next)
+		}
+	}
+	if !source.publish(event) {
+		t.Fatal("expected new event to be accepted")
+	}
+	next, ok := queue.next()
+	if !ok || len(next.targets) != 2 || next.targets[0].Config.BoardID != "added" {
+		t.Fatalf("expected newly added binding to receive new event, got %+v", next)
+	}
+}
