@@ -84,7 +84,9 @@ func runDisplaySchedule(ctx context.Context, d display.ScheduledDisplay, power *
 				onOffHours()
 			}
 			if awake {
-				if err := d.Sleep(); err != nil {
+				err := d.Sleep()
+				power.recordTransition(true, err)
+				if err != nil {
 					slog.Error("failed to put display to sleep", "err", err)
 					wait(ctx, 5*time.Second)
 					continue
@@ -96,7 +98,9 @@ func runDisplaySchedule(ctx context.Context, d display.ScheduledDisplay, power *
 			continue
 		}
 		if !awake {
-			if err := d.Wake(); err != nil {
+			err := d.Wake()
+			power.recordTransition(false, err)
+			if err != nil {
 				slog.Error("failed to wake display", "err", err)
 				wait(ctx, 5*time.Second)
 				continue
@@ -150,7 +154,10 @@ func (r *boardRotation) runBoards(ctx context.Context, boards []plugins.BoardEnt
 // for the configured duration before returning.
 func (r *boardRotation) runBoard(ctx context.Context, entry plugins.BoardEntry) {
 	duration := time.Duration(entry.Config.DurationSeconds) * time.Second
-	boardID := entry.Config.BoardId
+	boardID := entry.Config.ID
+	if boardID == "" {
+		boardID = entry.Config.BoardId
+	}
 
 	switch entry.Board.GetType() {
 	case types.BoardTypeStatic:
@@ -240,7 +247,9 @@ func (r *boardRotation) render(ctx context.Context, img image.Image, boardID str
 	}
 	if err := r.display.Render(img); err != nil {
 		slog.Error("render error", "board", boardID, "err", err)
+		return
 	}
+	r.power.recordBoard(boardID)
 }
 
 func (r *boardRotation) waitForFrame(ctx context.Context, duration time.Duration, changed <-chan struct{}, frame image.Image, boardID string) {

@@ -17,6 +17,8 @@ const (
 	ForceAsleep
 )
 
+var ErrNoPowerTransition = errors.New("power override needs a duration when there is no scheduled transition")
+
 type powerState struct {
 	schedule *PowerSchedule
 	override PowerOverride
@@ -26,9 +28,25 @@ type powerState struct {
 // PowerController shares the effective power policy with the display loop,
 // alert admission, and sleep-aware datasources.
 type PowerController struct {
-	mu      sync.Mutex
-	state   powerState
-	changed chan struct{}
+	mu               sync.Mutex
+	state            powerState
+	changed          chan struct{}
+	displayOff       bool
+	transitionFailed bool
+	failedTargetOff  bool
+	board            string
+}
+
+// PowerStatus distinguishes what the schedule requests, what Core wants, and
+// what the worker has successfully applied.
+type PowerStatus struct {
+	DisplayOff       bool
+	DesiredOff       bool
+	ScheduledOff     bool
+	TransitionFailed bool
+	Board            string
+	OverrideUntil    time.Time
+	NextTransition   time.Time
 }
 
 func NewPowerController(schedule *PowerSchedule) *PowerController {
@@ -56,11 +74,44 @@ func (p *PowerController) SetOverride(mode PowerOverride, duration time.Duration
 	}
 	until := p.state.schedule.nextTransition(now, deadline)
 	if until.IsZero() {
-		return time.Time{}, errors.New("power override needs a duration when there is no scheduled transition")
+		return time.Time{}, ErrNoPowerTransition
 	}
 	p.state.override, p.state.until = mode, until
 	p.notify()
 	return until, nil
+}
+
+func (p *PowerController) Status() PowerStatus {
+	now := time.Now()
+	p.mu.Lock()
+	state := p.state
+	status := PowerStatus{
+		DisplayOff: p.displayOff, DesiredOff: state.isOff(now), ScheduledOff: state.schedule.isOff(now), Board: p.board,
+	}
+	status.TransitionFailed = status.DisplayOff != status.DesiredOff && p.transitionFailed && p.failedTargetOff == status.DesiredOff
+	p.mu.Unlock()
+	if now.Before(state.until) {
+		status.OverrideUntil = state.until
+	}
+	status.NextTransition = state.schedule.nextTransition(now, time.Time{})
+	return status
+}
+
+func (p *PowerController) recordTransition(off bool, err error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.transitionFailed, p.failedTargetOff = err != nil, off
+	if err == nil {
+		p.displayOff, p.board = off, ""
+	}
+}
+
+func (p *PowerController) recordBoard(board string) {
+	if p != nil {
+		p.mu.Lock()
+		p.board = board
+		p.mu.Unlock()
+	}
 }
 
 func (p *PowerController) snapshot() (powerState, <-chan struct{}) {

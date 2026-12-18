@@ -37,6 +37,8 @@ go.work.sum
 
 # Build artifacts
 /build/
+/internal/management/dist/
+/web/node_modules/
 
 # Project-specific files
 /config.json

@@ -31,6 +31,10 @@ For a Pi with HUB75, run sudo ./udb. For browser preview on Linux or macOS,
 set display.type to http, run ./udb as your normal user, and open
 http://localhost:8080. Use Ctrl+C to stop. For systemd and hardware setup see
 https://github.com/benwiebe/udb-core/blob/main/docs/SETUP.md
+
+Open http://<pi-ip>:8081 to use the management UI on your home network.
+Set management.listen to change the address or port, or set management.enabled
+to false to disable it.
 INSTRUCTIONS
 (
     cd "$stage/files"

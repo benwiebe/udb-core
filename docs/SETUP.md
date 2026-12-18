@@ -46,7 +46,7 @@ On Linux, `make build` produces `udb`, `udb-core`, and `udb-display`. On macOS, 
 
 ### Transfer a build
 
-Use `zip` on the build machine and `unzip` on the target. Cross builds also require Zig.
+Use `zip` and Node.js 22.12 or newer with npm on the build machine, and `unzip` on the target. Cross builds also require Zig. The package targets build the web UI into Core, so the target runs the same executables as before.
 
 | Target | Build command | Archive in `build/packages/` |
 | --- | --- | --- |
@@ -55,6 +55,10 @@ Use `zip` on the build machine and `unzip` on the target. Cross builds also requ
 | The build machine's platform | `GOWORK=off make package` | `udb-<os>-<arch>.zip` |
 
 Copy the archive to the target and extract it into a directory. The archive includes executables with their final names, an example configuration, and `START_HERE.txt`. Keep your existing `config.json` when upgrading. For a new install, use the supplied example. Cross-build targets `make build-pi` and `make build-pi-zero` also produce separate binaries if you need to inspect them individually.
+
+### Web UI development
+
+Set `display.type` to `stub` and `management.listen` to `127.0.0.1:8081` in your local `config.json`. Run `make build` and start `./udb` from the config directory. In a second terminal, run `npm --prefix web ci` followed by `npm --prefix web run dev`. Open `http://127.0.0.1:5173`. Vite proxies `/api` to Core. To try the packaged site locally, build with `make package` and open `http://127.0.0.1:8081` once that copy of UDB is running.
 
 ### Custom plugin builds
 

@@ -88,7 +88,7 @@ func (loader *ConfigLoader) WatchSchedule(ctx context.Context, submit func(Sched
 
 func (loader *ConfigLoader) restartFields(fields map[string]any) []string {
 	var changed []string
-	for _, field := range []string{"display", "plugins", "datasources", "boards", "alert_boards"} {
+	for _, field := range []string{"display", "plugins", "datasources", "boards", "alert_boards", "management"} {
 		if !reflect.DeepEqual(loader.fields[field], fields[field]) {
 			changed = append(changed, field)
 		}

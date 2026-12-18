@@ -1,0 +1,151 @@
+import { useEffect, useRef, useState } from 'react'
+import { createRoot } from 'react-dom/client'
+import './style.css'
+
+type DisplayStatus = {
+  displayOff: boolean
+  desiredOff: boolean
+  scheduledOff: boolean
+  transitionFailed: boolean
+  board?: string
+  overrideUntil?: string
+  nextTransition?: string
+}
+
+type Mode = 'wake' | 'sleep' | 'schedule'
+
+const clock = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' })
+const dayClock = new Intl.DateTimeFormat(undefined, { weekday: 'short', hour: 'numeric', minute: '2-digit' })
+
+function formatTime(value: string) {
+  const date = new Date(value)
+  return (date.toDateString() === new Date().toDateString() ? clock : dayClock).format(date)
+}
+
+async function readResponse(response: Response): Promise<DisplayStatus> {
+  if (!response.ok) {
+    const body = await response.json().catch(() => null)
+    throw new Error(body?.error ?? 'The Pi could not complete the request.')
+  }
+  return response.json()
+}
+
+function PowerGlyph({ off }: { off: boolean }) {
+  return <span aria-hidden="true" className={`power-glyph${off ? ' power-glyph--off' : ''}`} />
+}
+
+function App() {
+  const [status, setStatus] = useState<DisplayStatus>()
+  const [connected, setConnected] = useState<boolean>()
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState('')
+  const activeWrite = useRef(false)
+  const generation = useRef(0)
+
+  useEffect(() => {
+    let stopped = false
+    let timer: number
+    const abort = new AbortController()
+
+    async function poll() {
+      const request = generation.current
+      if (!activeWrite.current) {
+        try {
+          const signal = AbortSignal.any([abort.signal, AbortSignal.timeout(5000)])
+          const status = await readResponse(await fetch('/api/status', { signal }))
+          if (!stopped && request === generation.current) {
+            setStatus(status)
+            setConnected(true)
+          }
+        } catch {
+          if (!stopped && request === generation.current) setConnected(false)
+        }
+      }
+      if (!stopped) timer = window.setTimeout(poll, 1500)
+    }
+
+    void poll()
+    return () => {
+      stopped = true
+      window.clearTimeout(timer)
+      abort.abort()
+    }
+  }, [])
+
+  async function setOverride(mode: Mode) {
+    if (activeWrite.current) return
+    activeWrite.current = true
+    generation.current++
+    setSaving(true)
+    setError('')
+    try {
+      const response = await fetch('/api/power/override', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ mode }),
+        signal: AbortSignal.timeout(5000),
+      })
+      setStatus(await readResponse(response))
+      setConnected(true)
+    } catch (error) {
+      setError(error instanceof Error ? error.message : 'Could not change the display state.')
+    } finally {
+      activeWrite.current = false
+      setSaving(false)
+    }
+  }
+
+  const pending = status && status.displayOff !== status.desiredOff
+  const transition = status?.desiredOff ? 'Turning off…' : 'Waking…'
+  const title = !status ? 'Checking display…' : status.displayOff ? 'Display asleep' : 'Display on'
+  const next = status?.nextTransition ? `${status.scheduledOff ? 'Wakes' : 'Sleeps'} at ${formatTime(status.nextTransition)}` : 'No upcoming change'
+  const override = status?.overrideUntil ? `Override until ${formatTime(status.overrideUntil)}` : 'Following schedule'
+
+  return (
+    <main className="page">
+      <header className="masthead">
+        <div className="brand"><span className="matrix-mark" aria-hidden="true" />Universal Display Board</div>
+        <span className={`connection${connected ? ' connection--online' : ''}`} role="status">
+          {connected === undefined ? 'Connecting' : connected ? 'Connected' : 'Disconnected'}
+        </span>
+      </header>
+
+      <section aria-labelledby="heading" className="controls">
+        <h1 id="heading">Display control</h1>
+        <div className="panel">
+          <div className="panel-status">
+            <PowerGlyph off={status?.displayOff ?? true} />
+            <div aria-live="polite">
+              <h2>{title}</h2>
+              {pending && <p>{status.transitionFailed ? 'The display did not respond. Retrying…' : transition}</p>}
+              {!pending && status?.board && !status.displayOff && <p>Showing <strong>{status.board}</strong></p>}
+            </div>
+          </div>
+
+          {status && (
+            <>
+              <dl className="details">
+                <div><dt>Schedule</dt><dd>{next}</dd></div>
+                <div><dt>Power mode</dt><dd>{override}</dd></div>
+              </dl>
+              <div className="actions">
+                <button className="primary" disabled={!connected || saving || pending} onClick={() => void setOverride(status.displayOff ? 'wake' : 'sleep')}>
+                  {saving ? 'Sending…' : status.displayOff ? 'Wake now' : 'Off now'}
+                </button>
+                {status.overrideUntil && (
+                  <button className="secondary" disabled={!connected || saving} onClick={() => void setOverride('schedule')}>
+                    Resume schedule
+                  </button>
+                )}
+              </div>
+            </>
+          )}
+          {connected === false && <p className="detail-message" role="status">Trying to reconnect to UDB…</p>}
+          {error && <p className="detail-message" role="alert">{error}</p>}
+        </div>
+      </section>
+    </main>
+  )
+}
+
+createRoot(document.getElementById('root')!).render(<App />)

@@ -12,7 +12,8 @@ UDB reads `config.json` from the working directory.
   "boards":      [ ... ],
   "alert_boards": [ ... ],
   "scheduling":  { ... },
-  "power_management": { ... }
+  "power_management": { ... },
+  "management": { ... }
 }
 ```
 
@@ -22,7 +23,23 @@ Save changes to `config.json` while UDB is running. The entire `scheduling` sect
 
 A rotation edit cancels the current board visit after any in-progress render returns. The scheduler starts at the first eligible board in the playlist or override rotation selected at that time. Active alerts finish and queued alerts keep their order. A power-only edit preserves the current visit while the display stays awake. If off-hours now cover the current time, the display sleeps. Removing the active off-hours window wakes the display when no other window covers that time.
 
-Check the UDB log for `config reload applied`. `config reload queued` means the scheduler is waiting to take the change. If the file is incomplete, missing, or invalid, UDB keeps the running schedule and tries again on the next save. Changes to `display`, `plugins`, `datasources`, `boards`, or `alert_boards` require a restart. The `config reload requires restart` log names the affected sections. If one save includes both live changes and restart-required changes, the whole save waits for restart.
+Check the UDB log for `config reload applied`. `config reload queued` means the scheduler is waiting to take the change. If the file is incomplete, missing, or invalid, UDB keeps the running schedule and tries again on the next save. Changes to `display`, `plugins`, `datasources`, `boards`, `alert_boards`, or `management` require a restart. The `config reload requires restart` log names the affected sections. If one save includes both live changes and restart-required changes, the whole save waits for restart.
+
+## `management`
+
+UDB enables management by default and listens on all network interfaces on port `8081`. Open `http://<pi-ip>:8081` on your phone. UDB accepts requests addressed to the IP the connection reached, so a change to the Pi’s IP does not require a config edit. Use this listener on a trusted home network. Anyone who can connect can operate the display.
+
+Set `management.listen` to change the port (`":8090"`) or bind to one IP. The following example makes management available only on the device itself.
+
+```json
+"management": {
+  "listen": "127.0.0.1:8081"
+}
+```
+
+To disable management entirely, set `"management": { "enabled": false }`. Restart UDB after changing either setting.
+
+**Wake now** and **Off now** temporarily override the panel’s power. The override ends at the next scheduled sleep or wake, or after one hour when the schedule has no transition. **Resume schedule** clears it immediately. Overrides are held in memory.
 
 ---
 

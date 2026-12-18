@@ -6,6 +6,10 @@
     "brightness": 80,
     "gpio_mapping": "adafruit-hat"
   },
+  "management": {
+    "enabled": true,
+    "listen": ":8081"
+  },
   "scheduling": {
     "playlists": [
       {

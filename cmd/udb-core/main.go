@@ -10,10 +10,12 @@ import (
 	"sync"
 	"sync/atomic"
 	"syscall"
+	"time"
 
 	"github.com/benwiebe/udb-core/internal/config"
 	"github.com/benwiebe/udb-core/internal/display"
 	"github.com/benwiebe/udb-core/internal/display/host"
+	"github.com/benwiebe/udb-core/internal/management"
 	"github.com/benwiebe/udb-core/internal/plugins"
 	"github.com/benwiebe/udb-core/internal/scheduler"
 	udblibrary "github.com/benwiebe/udb-plugin-library"
@@ -41,6 +43,7 @@ func run() int {
 		defer socket.Close()
 	}
 
+	configStarted := time.Now()
 	configLoader := config.NewDefaultConfigLoader()
 	if err := configLoader.Load(); err != nil {
 		slog.Error("failed to load config", "err", err)
@@ -53,7 +56,7 @@ func run() int {
 		return 1
 	}
 	power := scheduler.NewPowerController(powerSchedule)
-	slog.Info("config loaded")
+	slog.Info("config loaded", "elapsed", time.Since(configStarted))
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -68,6 +71,7 @@ func run() int {
 
 	var displayFailed atomic.Bool
 	var reportFailure sync.Once
+	displayStarted := time.Now()
 	displayInstance, closeDisplay, err := display.OpenSession(ctx, appConfig.Display, socket, func(err error) {
 		reportFailure.Do(func() {
 			slog.Error("display host connection failed", "err", err)
@@ -80,6 +84,25 @@ func run() int {
 		return 1
 	}
 	defer closeDisplay()
+	slog.Info("display ready", "elapsed", time.Since(displayStarted))
+	var background sync.WaitGroup
+	defer func() {
+		cancel()
+		background.Wait()
+	}()
+	if appConfig.Management.IsEnabled() {
+		background.Go(func() {
+			stop, err := management.Start(ctx, appConfig.Management.Listen, power)
+			if err != nil {
+				if ctx.Err() == nil {
+					slog.Error("failed to start management server", "err", err)
+				}
+				return
+			}
+			<-ctx.Done()
+			stop()
+		})
+	}
 
 	selected, total := plugins.StartupItems(udblibrary.Registered(), appConfig)
 	var completed atomic.Int64
@@ -96,15 +119,10 @@ func run() int {
 		return display.StartupProgressSplash(appConfig.Display.Width, appConfig.Display.Height, int(completed.Load()), total, warning, hadError)
 	}
 	plans := scheduler.NewScheduleUpdates()
-	var configWatcher sync.WaitGroup
-	defer func() {
-		cancel()
-		configWatcher.Wait()
-	}()
 	err = scheduler.RunWithSplash(ctx, displayInstance, power, splash, updates, plans, func(report plugins.StartupErrorReporter) (scheduler.StartupRotation, error) {
 		rotation, compiler, err := initializeRotation(ctx, appConfig, selected, power, report, done)
 		if err == nil && (len(rotation.Boards) != 0 || rotation.Alerts != nil) {
-			configWatcher.Go(func() { watchSchedule(ctx, configLoader, compiler, plans, rotation.Plan, appConfig.Display.Brightness) })
+			background.Go(func() { watchSchedule(ctx, configLoader, compiler, plans, rotation.Plan, appConfig.Display.Brightness) })
 		}
 		return rotation, err
 	})

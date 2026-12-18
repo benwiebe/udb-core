@@ -40,7 +40,7 @@ PI_MATRIX_ENV = CGO_CFLAGS="$(PI_CFLAGS) -I$(PI_LIB_DIR)/include" \
 	CGO_LDFLAGS="$(PI_LIB_DIR)/lib/librgbmatrix.a -lstdc++ -lm"
 
 .PHONY: all build build-pi build-pi-arm64 build-pi-zero \
-        package package-pi package-pi-zero \
+        build-web package package-pi package-pi-zero \
         test clean deps tidy setup-lib \
         setup-cross-lib-arm64 setup-cross-lib-armv6 \
         fmt vet
@@ -54,10 +54,10 @@ ifneq ($(PLUGINS),)
 	./scripts/build-with-plugins.sh $(PLUGINS)
 endif
 ifeq ($(UNAME_S),Linux)
-	go build -v -o $(OUTPUT)-core ./cmd/udb-core
+	go build -v $(CORE_FLAGS) -o $(OUTPUT)-core ./cmd/udb-core
 	go build -v -o $(OUTPUT) ./cmd/udb
 else
-	go build -v -o $(OUTPUT) ./cmd/udb-core
+	go build -v $(CORE_FLAGS) -o $(OUTPUT) ./cmd/udb-core
 endif
 	$(MATRIX_ENV) go build -v -o $(OUTPUT)-display ./cmd/udb-display
 
@@ -85,7 +85,7 @@ build-pi-arm64: setup-cross-lib-arm64
 ifneq ($(PLUGINS),)
 	./scripts/build-with-plugins.sh $(PLUGINS)
 endif
-	$(PI_ENV) CGO_CFLAGS="$(PI_CFLAGS)" go build -v -o $(OUTPUT)-linux-arm64-core ./cmd/udb-core
+	$(PI_ENV) CGO_CFLAGS="$(PI_CFLAGS)" go build -v $(CORE_FLAGS) -o $(OUTPUT)-linux-arm64-core ./cmd/udb-core
 	$(PI_ENV) CGO_CFLAGS="$(PI_CFLAGS)" go build -v -o $(OUTPUT)-linux-arm64 ./cmd/udb
 	$(PI_ENV) $(PI_MATRIX_ENV) go build -v -o $(OUTPUT)-linux-arm64-display ./cmd/udb-display
 
@@ -98,7 +98,7 @@ build-pi-zero: setup-cross-lib-armv6
 ifneq ($(PLUGINS),)
 	./scripts/build-with-plugins.sh $(PLUGINS)
 endif
-	$(PI_ENV) CGO_CFLAGS="$(PI_CFLAGS)" go build -v -o $(OUTPUT)-linux-armv6-core ./cmd/udb-core
+	$(PI_ENV) CGO_CFLAGS="$(PI_CFLAGS)" go build -v $(CORE_FLAGS) -o $(OUTPUT)-linux-armv6-core ./cmd/udb-core
 	$(PI_ENV) CGO_CFLAGS="$(PI_CFLAGS)" go build -v -o $(OUTPUT)-linux-armv6 ./cmd/udb
 	$(PI_ENV) $(PI_MATRIX_ENV) go build -v -o $(OUTPUT)-linux-armv6-display ./cmd/udb-display
 
@@ -113,19 +113,23 @@ setup-cross-lib-armv6:
 HOST_PLATFORM := $(shell go env GOOS)-$(shell go env GOARCH)
 BUNDLE_STAGE := $(REPO_ROOT)/build/package-artifacts
 
-package:
+build-web:
+	npm --prefix web ci --no-audit --no-fund
+	npm --prefix web run build
+
+package: build-web
 	mkdir -p "$(BUNDLE_STAGE)/$(HOST_PLATFORM)"
-	$(MAKE) build OUTPUT="$(BUNDLE_STAGE)/$(HOST_PLATFORM)/udb"
+	$(MAKE) build CORE_FLAGS=-tags=webui OUTPUT="$(BUNDLE_STAGE)/$(HOST_PLATFORM)/udb"
 	sh ./scripts/package.sh "$(BUNDLE_STAGE)/$(HOST_PLATFORM)/udb" "$(HOST_PLATFORM)"
 
-package-pi:
+package-pi: build-web
 	mkdir -p "$(BUNDLE_STAGE)/pi"
-	$(MAKE) build-pi OUTPUT="$(BUNDLE_STAGE)/pi/udb"
+	$(MAKE) build-pi CORE_FLAGS=-tags=webui OUTPUT="$(BUNDLE_STAGE)/pi/udb"
 	sh ./scripts/package.sh "$(BUNDLE_STAGE)/pi/udb-linux-arm64" linux-arm64
 
-package-pi-zero:
+package-pi-zero: build-web
 	mkdir -p "$(BUNDLE_STAGE)/pi-zero"
-	$(MAKE) build-pi-zero OUTPUT="$(BUNDLE_STAGE)/pi-zero/udb"
+	$(MAKE) build-pi-zero CORE_FLAGS=-tags=webui OUTPUT="$(BUNDLE_STAGE)/pi-zero/udb"
 	sh ./scripts/package.sh "$(BUNDLE_STAGE)/pi-zero/udb-linux-armv6" linux-armv6
 
 # ── Utilities ─────────────────────────────────────────────────────────────────
@@ -147,4 +151,4 @@ clean:
 	rm -f $(OUTPUT) $(OUTPUT)-core $(OUTPUT)-display \
 		$(OUTPUT)-linux-arm64 $(OUTPUT)-linux-arm64-core $(OUTPUT)-linux-arm64-display \
 		$(OUTPUT)-linux-armv6 $(OUTPUT)-linux-armv6-core $(OUTPUT)-linux-armv6-display
-	rm -rf ./build/
+	rm -rf ./build/ ./internal/management/dist/
