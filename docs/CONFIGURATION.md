@@ -41,6 +41,10 @@ To disable management entirely, set `"management": { "enabled": false }`. Restar
 
 **Wake now** and **Off now** temporarily override the panel’s power. The override ends at the next scheduled sleep or wake, or after one hour when the schedule has no transition. **Resume schedule** clears it immediately. Overrides are held in memory.
 
+Open **Playlists** to create or rename playlists, add and reorder initialized boards, set visit lengths and weekly windows, and choose the default playlist. An empty duration uses the board’s configured duration. A duration of `0` uses the board type’s default behavior. Board instances need IDs in the top-level `boards` section before they can appear in the editor.
+
+**Save playlists** writes to the existing `config.json`. Core’s runtime account needs write access to its parent directory. **Saved · waiting for scheduler** means the edit is on disk and is waiting for the current render or alert to finish. The editor keeps existing playlist and visit conditions and standalone board overrides. If another tab or file editor saves first, **Reload** loads the newer config. Edits requiring a restart pause browser saves until you restart or revert them.
+
 ---
 
 ## `display`

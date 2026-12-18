@@ -14,7 +14,9 @@ import (
 type reloadLogs chan string
 
 func (logs reloadLogs) Write(p []byte) (int, error) {
-	logs <- string(p)
+	if line := string(p); !strings.Contains(line, "config reload queued") && !strings.Contains(line, "config reload applied") {
+		logs <- line
+	}
 	return len(p), nil
 }
 
@@ -50,13 +52,13 @@ func TestWatchScheduleRecoversAndAppliesAtomicSaves(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		loader.WatchSchedule(ctx, func(cfg SchedulingConfig, power PowerManagementConfig, _ string) error {
+		NewScheduleEditor(loader, nil, func(cfg SchedulingConfig, power PowerManagementConfig) (func(func()), error) {
 			edits <- edit{cfg, power}
 			if cfg.DefaultPlaylist == "invalid" {
-				return errors.New("unknown playlist")
+				return nil, errors.New("unknown playlist")
 			}
-			return nil
-		})
+			return func(applied func()) { applied() }, nil
+		}).Watch(ctx)
 	}()
 	defer func() {
 		cancel()

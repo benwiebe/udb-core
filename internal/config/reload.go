@@ -10,6 +10,8 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/fsnotify/fsnotify"
@@ -20,15 +22,54 @@ const (
 	configPollInterval = 2 * time.Second
 )
 
-// WatchSchedule watches the file loaded at startup and submits changes to the
-// scheduling and power management sections together.
-func (loader *ConfigLoader) WatchSchedule(ctx context.Context, submit func(SchedulingConfig, PowerManagementConfig, string) error) {
+type liveSettings struct{ scheduling, power any }
+
+func settingsFrom(fields map[string]any) liveSettings {
+	return liveSettings{fields["scheduling"], fields["power_management"]}
+}
+
+type configRevision = [sha256.Size]byte
+
+// ScheduleEditor serializes config validation and scheduler submissions from
+// the browser and the file watcher. Only the scheduler acknowledges applies.
+type ScheduleEditor struct {
+	loader  *ConfigLoader
+	boards  []PlaylistBoardOption
+	prepare func(SchedulingConfig, PowerManagementConfig) (func(applied func()), error)
+
+	mu        sync.Mutex
+	observed  configRevision
+	submitted liveSettings
+	rejected  string
+	applied   atomic.Pointer[liveSettings]
+}
+
+func NewScheduleEditor(loader *ConfigLoader, boards []PlaylistBoardOption, prepare func(SchedulingConfig, PowerManagementConfig) (func(applied func()), error)) *ScheduleEditor {
+	initial := settingsFrom(loader.fields)
+	editor := &ScheduleEditor{loader: loader, boards: boards, prepare: prepare, observed: loader.revision, submitted: initial}
+	editor.applied.Store(&initial)
+	return editor
+}
+
+// submit records a validated config and queues it for the display loop. The caller holds mu.
+func (editor *ScheduleEditor) submit(revision configRevision, settings liveSettings, enqueue func(func())) {
+	editor.observed, editor.submitted, editor.rejected = revision, settings, ""
+	revisionID := hex.EncodeToString(revision[:6])
+	slog.Info("config reload queued", "revision", revisionID)
+	enqueue(func() {
+		editor.applied.Store(&settings)
+		slog.Info("config reload applied", "revision", revisionID)
+	})
+}
+
+// Watch monitors changes to the file loaded at startup.
+func (editor *ScheduleEditor) Watch(ctx context.Context) {
+	loader := editor.loader
 	logger := slog.With("path", loader.configPath)
-	observed := loader.revision
-	scheduling := loader.fields["scheduling"]
-	power := loader.fields["power_management"]
 	lastReadError := ""
 	inspect := func() {
+		editor.mu.Lock()
+		defer editor.mu.Unlock()
 		data, err := os.ReadFile(loader.configPath)
 		if err != nil {
 			if lastReadError != err.Error() {
@@ -39,10 +80,10 @@ func (loader *ConfigLoader) WatchSchedule(ctx context.Context, submit func(Sched
 		}
 		lastReadError = ""
 		revision := sha256.Sum256(data)
-		if revision == observed {
+		if revision == editor.observed {
 			return
 		}
-		observed = revision
+		editor.observed, editor.rejected = revision, ""
 		revisionID := hex.EncodeToString(revision[:6])
 		editLogger := logger.With("revision", revisionID)
 		candidate, fields, err := parseConfig(data)
@@ -54,15 +95,17 @@ func (loader *ConfigLoader) WatchSchedule(ctx context.Context, submit func(Sched
 			editLogger.Info("config reload requires restart", "fields", restart)
 			return
 		}
-		if ctx.Err() != nil || (reflect.DeepEqual(fields["scheduling"], scheduling) && reflect.DeepEqual(fields["power_management"], power)) {
+		settings := settingsFrom(fields)
+		if ctx.Err() != nil || reflect.DeepEqual(settings, editor.submitted) {
 			return
 		}
-		if err := submit(candidate.Scheduling, candidate.PowerManagement, revisionID); err != nil {
+		enqueue, err := editor.prepare(candidate.Scheduling, candidate.PowerManagement)
+		if err != nil {
+			editor.rejected = err.Error()
 			editLogger.Warn("config reload rejected", "err", err)
 			return
 		}
-		scheduling = fields["scheduling"]
-		power = fields["power_management"]
+		editor.submit(revision, settings, enqueue)
 	}
 	err := watchFile(ctx, loader.configPath, inspect)
 	// kqueue enumerates children when opening a directory watch. An editor

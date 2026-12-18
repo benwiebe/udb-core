@@ -1,6 +1,6 @@
 # Live configuration and web management proposal
 
-Core reloads local scheduling and power edits from `config.json`. The proposed browser editor will use the same schedule validation and handoff. See the [configuration reference](CONFIGURATION.md#editing-while-udb-runs) for the live fields and reload messages.
+Core reloads local scheduling and power edits from `config.json`. The browser playlist editor uses the same schedule validation and handoff. See the [configuration reference](CONFIGURATION.md#editing-while-udb-runs) for the live fields and reload messages.
 
 ## Configuration storage
 
@@ -19,7 +19,7 @@ File reload needs Core to be able to read `config.json` after each save. Browser
 Reuse schedule construction at startup and on reload. Compile each candidate against the already initialized boards and datasource field catalogs. The result is one immutable plan for playlists and fact-based overrides. No plugin API changes are needed. Retain the configured board catalog alongside initialized instances so errors can distinguish an unknown board ID from a board that failed to initialize.
 
 - **Live fields.** `scheduling` and `power_management` reload together. The timezone applies to playlists, off-hours, brightness windows, and datasource wake timing. Changes to the top-level board list, plugin settings, datasources, alert boards, and display settings need a restart.
-- **Local edits.** Core watches the parent directory and rereads by filename after a short debounce. It falls back to polling if the watch fails. It tracks observed file revisions separately from the scheduler's acknowledgment so duplicate events cause no extra applies. A mixed edit stays pending as a whole. The future browser editor should show pending changes and pause saves while a restart-required edit is pending, so it validates against the board catalog that will be used. [fsnotify file-watching guidance](https://github.com/fsnotify/fsnotify#faq)
+- **Local edits.** Core watches the parent directory and rereads by filename after a short debounce. It falls back to polling if the watch fails. It tracks observed file revisions separately from the scheduler's acknowledgment so duplicate events cause no extra applies. A mixed edit stays pending as a whole. The browser pauses saves while a restart-required edit is pending so the editor's board catalog matches the running instance. [fsnotify file-watching guidance](https://github.com/fsnotify/fsnotify#faq)
 - **Browser edits.** Validate the proposed schedule before writing. Serialize saves and require the revision the form was opened with, using `ETag` and `If-Match`. Reread `config.json` before committing and return a conflict if it changed. Use a private temporary file in the same directory, sync the file, rename it over the previous version, and sync the directory. Submit the prepared plan directly after the write and deduplicate its watcher event. Prefer one editor at a time, since independent filesystem writers can still race the final rename. [HTTP conditional requests](https://www.rfc-editor.org/rfc/rfc9110.html#section-13.1.1) · [Linux file and directory sync](https://man7.org/linux/man-pages/man2/fsync.2.html)
 - **Scheduler handoff.** The scheduler accepts plans serially. A rotation edit takes effect after the current render returns and any active alert finishes. Pending alerts retain their place while the display stays awake. A power-only edit can change brightness and redraw the current frame without restarting the visit, or change whether the display should be awake at all. A slow render can leave a save pending. A process restart loads the persisted schedule.
 
@@ -29,11 +29,11 @@ The Now screen supports **Wake now**, **Off now**, and **Resume schedule**. It s
 
 ## First browser screen and delivery
 
-Extend the Now screen with a Rotation editor. Let users add and reorder initialized boards with configured IDs within playlists, set visit lengths and weekly windows, and choose the default playlist. Preserve any existing conditions and overrides when the form saves, including conditions attached to an entry when it moves. Return field-level validation errors and show whether a save is waiting for the scheduler or has applied. Report restart-required external edits with the relevant field names.
+The Playlists screen can create and remove playlists, set their name and priority, choose the default, arrange visits to initialized boards, and edit weekly windows. Conditions stay attached to their original playlists or visits when they move. Existing board overrides stay in the config. The editor reports validation errors, scheduler acknowledgment, and restart-required changes.
 
 Core serves the packaged React app and API on port 8081 by default. Operators can disable management or change its listen address. The server checks `Host` against the local IP and port used by the connection and requires a matching `Origin` on writes. Vite serves the app during development and proxies the API to a local Core. The HTTP display preview has its own listener. Live panel mirroring can follow once the editor is useful on hardware.
 
 1. File reload uses shared validation and scheduler handoff. The Now screen adds temporary power controls on the home network.
-2. Add the Rotation editor and single-file saves. Verify stale browser edits, failed writes, persistence after restart, and post-startup identity and write permissions on a Pi. The first end-to-end check is to reorder a playlist in the browser, see it take effect on the panel, and confirm the order survives a restart.
+2. The Playlists editor writes a single config file and reports conflicts on stale edits. On a Pi, reorder a playlist, check the new rotation on the panel, and confirm it survives a restart under the runtime account.
 
 Brightness and off-hours windows can be added to the browser editor after the rotation controls. For board and datasource management, first define how Core validates a replacement against plugin contracts and rolls back a failed change. Keep hardware startup settings and credentials editable by the operator until there is a concrete browser workflow for them.

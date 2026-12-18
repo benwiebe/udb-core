@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/benwiebe/udb-core/internal/config"
 	"github.com/benwiebe/udb-core/internal/scheduler"
 )
 
@@ -24,7 +25,7 @@ const (
 )
 
 // Start opens a listener for the UI and its API. An empty listen value uses all interfaces.
-func Start(ctx context.Context, listen string, power *scheduler.PowerController) (func(), error) {
+func Start(ctx context.Context, listen string, power *scheduler.PowerController, editor func() *config.ScheduleEditor) (func(), error) {
 	address, err := listenAddress(listen)
 	if err != nil {
 		return nil, err
@@ -35,7 +36,7 @@ func Start(ctx context.Context, listen string, power *scheduler.PowerController)
 		return nil, err
 	}
 	server := &http.Server{
-		Handler: newHandler(power), ReadTimeout: 5 * time.Second,
+		Handler: newHandler(power, editor), ReadTimeout: 5 * time.Second,
 		WriteTimeout: 10 * time.Second, IdleTimeout: 60 * time.Second,
 	}
 	go func() {
@@ -95,29 +96,20 @@ type status struct {
 	NextTransition   time.Time `json:"nextTransition,omitzero"`
 }
 
-func newHandler(power *scheduler.PowerController) http.Handler {
+func newHandler(power *scheduler.PowerController, editor func() *config.ScheduleEditor) http.Handler {
 	mux := http.NewServeMux()
 	writeStatus := func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, http.StatusOK, status(power.Status()))
 	}
 	mux.HandleFunc("GET /api/status", writeStatus)
+	if editor != nil {
+		registerPlaylists(mux, editor)
+	}
 	mux.HandleFunc("PUT /api/power/override", func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("Origin") != "http://"+r.Host {
-			writeError(w, http.StatusForbidden, "This action must come from the UDB page.")
-			return
-		}
-		media, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
-		if err != nil || media != "application/json" {
-			writeError(w, http.StatusUnsupportedMediaType, "Send the power override as JSON.")
-			return
-		}
 		var body struct {
 			Mode string `json:"mode"`
 		}
-		dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024))
-		dec.DisallowUnknownFields()
-		if err := dec.Decode(&body); err != nil || !errors.Is(dec.Decode(new(any)), io.EOF) {
-			writeError(w, http.StatusBadRequest, "Invalid power override request.")
+		if !readMutation(w, r, 1024, &body) {
 			return
 		}
 		var mode scheduler.PowerOverride
@@ -132,7 +124,8 @@ func newHandler(power *scheduler.PowerController) http.Handler {
 			writeError(w, http.StatusBadRequest, "Choose wake, sleep, or schedule.")
 			return
 		}
-		if _, err = power.SetOverride(mode, 0); errors.Is(err, scheduler.ErrNoPowerTransition) {
+		_, err := power.SetOverride(mode, 0)
+		if errors.Is(err, scheduler.ErrNoPowerTransition) {
 			_, err = power.SetOverride(mode, unscheduledOverrideDuration)
 		}
 		if err != nil {
@@ -152,6 +145,25 @@ func newHandler(power *scheduler.PowerController) http.Handler {
 		w.Header().Set("Content-Security-Policy", "default-src 'self'; frame-ancestors 'none'; base-uri 'none'")
 		mux.ServeHTTP(w, r)
 	})
+}
+
+func readMutation(w http.ResponseWriter, r *http.Request, limit int64, body any) bool {
+	if r.Header.Get("Origin") != "http://"+r.Host {
+		writeError(w, http.StatusForbidden, "This action must come from the UDB page.")
+		return false
+	}
+	media, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	if err != nil || media != "application/json" {
+		writeError(w, http.StatusUnsupportedMediaType, "Send the request as JSON.")
+		return false
+	}
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, limit))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(body); err != nil || !errors.Is(dec.Decode(new(any)), io.EOF) {
+		writeError(w, http.StatusBadRequest, "Invalid JSON request.")
+		return false
+	}
+	return true
 }
 
 func writeError(w http.ResponseWriter, code int, message string) {

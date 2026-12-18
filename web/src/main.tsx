@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
+import { PlaylistEditor } from './playlists'
 import './style.css'
 
 type DisplayStatus = {
@@ -35,12 +36,19 @@ function PowerGlyph({ off }: { off: boolean }) {
 }
 
 function App() {
+  const [playlistPage, setPlaylistPage] = useState(window.location.hash === '#playlists')
   const [status, setStatus] = useState<DisplayStatus>()
   const [connected, setConnected] = useState<boolean>()
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
   const activeWrite = useRef(false)
   const generation = useRef(0)
+
+  useEffect(() => {
+    const navigate = () => setPlaylistPage(window.location.hash === '#playlists')
+    window.addEventListener('hashchange', navigate)
+    return () => window.removeEventListener('hashchange', navigate)
+  }, [])
 
   useEffect(() => {
     let stopped = false
@@ -109,8 +117,12 @@ function App() {
           {connected === undefined ? 'Connecting' : connected ? 'Connected' : 'Disconnected'}
         </span>
       </header>
+      <nav className="page-nav" aria-label="Main navigation">
+        <a href="#now" aria-current={!playlistPage ? 'page' : undefined}>Now</a>
+        <a href="#playlists" aria-current={playlistPage ? 'page' : undefined}>Playlists</a>
+      </nav>
 
-      <section aria-labelledby="heading" className="controls">
+      {playlistPage ? <PlaylistEditor /> : <section aria-labelledby="heading" className="controls">
         <h1 id="heading">Display control</h1>
         <div className="panel">
           <div className="panel-status">
@@ -143,7 +155,7 @@ function App() {
           {connected === false && <p className="detail-message" role="status">Trying to reconnect to UDB…</p>}
           {error && <p className="detail-message" role="alert">{error}</p>}
         </div>
-      </section>
+      </section>}
     </main>
   )
 }

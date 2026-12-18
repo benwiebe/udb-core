@@ -24,7 +24,7 @@ func withDestination(r *http.Request, target string) *http.Request {
 
 func TestPowerOverrideAPI(t *testing.T) {
 	power := scheduler.NewPowerController(nil)
-	handler := newHandler(power)
+	handler := newHandler(power, nil)
 	put := func(mode string) status {
 		t.Helper()
 		req := httptest.NewRequest(http.MethodPut, "http://"+testHost+"/api/power/override", strings.NewReader(`{"mode":"`+mode+`"}`))
@@ -70,7 +70,7 @@ func TestPowerOverrideBrowserRequestChecks(t *testing.T) {
 			req.Header.Set("Content-Type", tc.media)
 			req.Header.Set("Origin", tc.origin)
 			resp := httptest.NewRecorder()
-			newHandler(power).ServeHTTP(resp, withDestination(req, testHost))
+			newHandler(power, nil).ServeHTTP(resp, withDestination(req, testHost))
 			if resp.Code != tc.want || power.Status().DesiredOff {
 				t.Fatalf("expected %d and unchanged policy, got %d, %+v", tc.want, resp.Code, power.Status())
 			}
@@ -105,7 +105,7 @@ func TestWildcardHandlerAcceptsEachConnectionIP(t *testing.T) {
 		{"[::1]:80", "[::1]"},
 	} {
 		t.Run(tc.destination, func(t *testing.T) {
-			handler := newHandler(scheduler.NewPowerController(nil))
+			handler := newHandler(scheduler.NewPowerController(nil), nil)
 			req := httptest.NewRequest(http.MethodGet, "http://"+tc.host+"/api/status", nil)
 			resp := httptest.NewRecorder()
 			handler.ServeHTTP(resp, withDestination(req, tc.destination))
@@ -125,7 +125,7 @@ func TestPowerStatusIncludesScheduleAndKeepsGETReadOnly(t *testing.T) {
 		t.Fatal(err)
 	}
 	power := scheduler.NewPowerController(schedule)
-	handler := newHandler(power)
+	handler := newHandler(power, nil)
 	resp := httptest.NewRecorder()
 	handler.ServeHTTP(resp, withDestination(httptest.NewRequest(http.MethodGet, "http://"+testHost+"/api/status", nil), testHost))
 	var body status

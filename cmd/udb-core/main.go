@@ -86,13 +86,14 @@ func run() int {
 	defer closeDisplay()
 	slog.Info("display ready", "elapsed", time.Since(displayStarted))
 	var background sync.WaitGroup
+	var playlistEditor atomic.Pointer[config.ScheduleEditor]
 	defer func() {
 		cancel()
 		background.Wait()
 	}()
 	if appConfig.Management.IsEnabled() {
 		background.Go(func() {
-			stop, err := management.Start(ctx, appConfig.Management.Listen, power)
+			stop, err := management.Start(ctx, appConfig.Management.Listen, power, playlistEditor.Load)
 			if err != nil {
 				if ctx.Err() == nil {
 					slog.Error("failed to start management server", "err", err)
@@ -122,7 +123,9 @@ func run() int {
 	err = scheduler.RunWithSplash(ctx, displayInstance, power, splash, updates, plans, func(report plugins.StartupErrorReporter) (scheduler.StartupRotation, error) {
 		rotation, compiler, err := initializeRotation(ctx, appConfig, selected, power, report, done)
 		if err == nil && (len(rotation.Boards) != 0 || rotation.Alerts != nil) {
-			background.Go(func() { watchSchedule(ctx, configLoader, compiler, plans, rotation.Plan, appConfig.Display.Brightness) })
+			editor := newScheduleEditor(configLoader, compiler, plans, rotation, appConfig.Display.Brightness)
+			playlistEditor.Store(editor)
+			background.Go(func() { editor.Watch(ctx) })
 		}
 		return rotation, err
 	})
@@ -132,27 +135,31 @@ func run() int {
 	return 0
 }
 
-func watchSchedule(ctx context.Context, loader *config.ConfigLoader, compiler *scheduler.ScheduleCompiler, plans *scheduler.ScheduleUpdates, initial scheduler.RotationPlan, defaultBrightness int) {
+func newScheduleEditor(loader *config.ConfigLoader, compiler *scheduler.ScheduleCompiler, plans *scheduler.ScheduleUpdates, startup scheduler.StartupRotation, defaultBrightness int) *config.ScheduleEditor {
+	boards := make([]config.PlaylistBoardOption, 0, len(startup.Boards))
+	for _, board := range startup.Boards {
+		if board.Config.ID != "" {
+			boards = append(boards, config.PlaylistBoardOption{ID: board.Config.ID, Name: board.Board.GetName(), DurationSeconds: board.Config.DurationSeconds})
+		}
+	}
+	initial := startup.Plan
 	rotation := initial
-	loader.WatchSchedule(ctx, func(scheduling config.SchedulingConfig, power config.PowerManagementConfig, revision string) error {
+	return config.NewScheduleEditor(loader, boards, func(scheduling config.SchedulingConfig, power config.PowerManagementConfig) (func(func()), error) {
 		powerPlan, err := scheduler.NewPowerSchedule(scheduling, power, defaultBrightness)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		if initial.Matches(scheduling) {
 			rotation = initial
 		} else if !rotation.Matches(scheduling) {
 			next, err := compiler.Compile(scheduling, true)
 			if err != nil {
-				return err
+				return nil, err
 			}
 			rotation = next
 		}
-		slog.Info("config reload queued", "revision", revision)
-		plans.Submit(scheduler.SchedulePlan{Rotation: rotation, Power: powerPlan}, func() {
-			slog.Info("config reload applied", "revision", revision)
-		})
-		return nil
+		plan := scheduler.SchedulePlan{Rotation: rotation, Power: powerPlan}
+		return func(applied func()) { plans.Submit(plan, applied) }, nil
 	})
 }
 
