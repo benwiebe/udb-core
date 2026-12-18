@@ -45,3 +45,11 @@ The main code lives in `internal/config`, `internal/plugins`, `internal/schedule
 # Agent entry points
 
 Keep shared project instructions in this file. Junie reads the root `AGENTS.md` unless a higher-priority guidelines file or custom path is configured. Claude Code v2.1.277 and later can read it directly; `CLAUDE.md` imports it for compatibility with older versions. `.github/copilot-instructions.md` tells Copilot to read it for modes that do not load `AGENTS.md` directly; this pointer is not an automatic import.
+
+# Management UI design
+
+Start with a scannable overview that shows identity, meaningful status, and distinguishing values. Reveal detailed editing fields on demand. Organize by task: use focused views for named objects and sub-navigation for distinct peer categories, but avoid unnecessary navigation for simple forms.
+
+For substantial editable lists, default existing entries to collapsed, open new entries for editing, and provide expand-all and collapse-all controls. Keep applicable reorder and remove actions available when collapsed, and explain disabled actions and dependencies in the visible summary. Short lists with only a few fields may be clearer without disclosure.
+
+Preserve drafts across internal navigation, clearly show save scope and status, and warn before discarding edits. Surface errors and dependencies where users can find them, and reveal the affected fields when validation fails. Support keyboard and assistive technology with labeled controls, exposed disclosure state, sensible focus, and actions that do not depend on hover.

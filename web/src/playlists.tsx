@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
+import { Disclosure, ExpandControls, revealInvalid, useDraftGuard } from './editor-ui'
 
 type BoardOption = { id: string; name: string; durationSeconds: number }
 type Visit = { source?: number; conditional?: boolean; board: string; durationSeconds?: number }
@@ -54,14 +55,14 @@ export function PlaylistEditor() {
   const [error, setError] = useState('')
   const currentRevision = useRef('')
 
-  function loadView(saved: View, etag: string, retainIndex = 0) {
+  function loadView(saved: View, etag: string, retainIndex = -1) {
     const next = draftFrom(saved)
     currentRevision.current = etag
     setRevision(etag)
     setView(saved)
     setDraft(next)
     setBaseline(JSON.stringify(settingsFrom(next)))
-    setSelected(next.playlists[retainIndex]?.key ?? next.playlists[0]?.key)
+    setSelected(next.playlists[retainIndex]?.key)
     setExternal(false)
   }
 
@@ -113,6 +114,7 @@ export function PlaylistEditor() {
   }, [revision, saving, loading])
 
   async function reload() {
+    if (dirty && !window.confirm('Reloading discards unsaved changes. Continue?')) return
     setLoading(true)
     setError('')
     try {
@@ -126,6 +128,17 @@ export function PlaylistEditor() {
   async function save(event: FormEvent) {
     event.preventDefault()
     if (!draft || saving || external || view?.restartFields?.length) return
+    const invalid = draft.playlists.find(playlist => !playlist.id.trim() || playlist.windows.some(window => !window.start || !window.end))
+    if (invalid) {
+      setSelected(invalid.key)
+      setError(`Check the name and weekly windows for ${invalid.id || 'the untitled playlist'}.`)
+      requestAnimationFrame(() => {
+        const field = document.querySelector<HTMLInputElement>('.editor input:invalid')
+        field?.closest('details')?.setAttribute('open', '')
+        field?.focus()
+      })
+      return
+    }
     setSaving(true)
     setError('')
     try {
@@ -145,6 +158,7 @@ export function PlaylistEditor() {
 
   const current = draft?.playlists.find(playlist => playlist.key === selected)
   const dirty = draft !== undefined && JSON.stringify(settingsFrom(draft)) !== baseline
+  useDraftGuard(dirty)
   const boardOptions = view?.boards ?? []
   const needsRestart = view?.restartFields?.length ? view.restartFields.join(', ') : ''
 
@@ -168,7 +182,7 @@ export function PlaylistEditor() {
     if (!draft || !current) return
     const next = draft.playlists.filter(playlist => playlist.key !== current.key)
     setDraft({ defaultKey: draft.defaultKey === current.key ? undefined : draft.defaultKey, playlists: next })
-    setSelected(next[0]?.key)
+    setSelected(undefined)
   }
 
   return (
@@ -183,9 +197,9 @@ export function PlaylistEditor() {
         </div>
       )}
       {draft && view ? (
-        <form onSubmit={save} className="editor">
+        <form onSubmit={save} onInvalidCapture={event => revealInvalid(event, undefined, setError)} className="editor">
           <fieldset disabled={saving || loading || !!needsRestart}>
-            <div className="panel editor-summary">
+            {!current && <div className="panel editor-summary">
               <label>Default playlist
                 <select value={draft.defaultKey ?? ''} onChange={event => setDraft({ ...draft, defaultKey: Number(event.target.value) || undefined })}>
                   <option value="">Use configured board order</option>
@@ -193,20 +207,18 @@ export function PlaylistEditor() {
                 </select>
               </label>
               <div className="editor-timezone"><span>Schedule timezone</span><strong>{view.timezone || 'Pi local time'}</strong></div>
-            </div>
+            </div>}
 
             <div className="panel editor-panel">
-              <div className="editor-toolbar">
-                {draft.playlists.length > 0 && (
-                  <label>Edit playlist
-                    <select value={selected} onChange={event => setSelected(Number(event.target.value))}>
-                      {draft.playlists.map(playlist => <option key={playlist.key} value={playlist.key}>{playlist.id || 'Untitled playlist'}</option>)}
-                    </select>
-                  </label>
-                )}
+              <div className="editor-section-heading">
+                {current ? <button type="button" className="text-button" onClick={() => setSelected(undefined)}>← All playlists</button> : <h2>Playlists</h2>}
                 <button type="button" className="secondary" onClick={addPlaylist}>New playlist</button>
               </div>
-              {!current && <p className="editor-muted">Add a playlist to organize your configured boards.</p>}
+              {!current && draft.playlists.map(playlist => <button type="button" className="playlist-choice" key={playlist.key} onClick={() => setSelected(playlist.key)}>
+                <strong>{playlist.id || 'Untitled playlist'}{draft.defaultKey === playlist.key ? ' · Default' : ''}</strong>
+                <span>{playlist.boards.length} boards · {playlist.windows.length} windows</span>
+              </button>)}
+              {!current && !draft.playlists.length && <p className="editor-muted">Add a playlist to organize your configured boards.</p>}
               {current && (
                 <>
                   <div className="editor-grid">
@@ -244,6 +256,7 @@ export function PlaylistEditor() {
 type EditorPart = { playlist: DraftPlaylist; change: (update: (playlist: DraftPlaylist) => DraftPlaylist) => void }
 
 function VisitList({ playlist, options, change }: EditorPart & { options: BoardOption[] }) {
+  const [newKey, setNewKey] = useState<number>()
   function move(index: number, direction: number) {
     change(playlist => {
       const boards = [...playlist.boards]
@@ -256,12 +269,11 @@ function VisitList({ playlist, options, change }: EditorPart & { options: BoardO
   }
 
   return (
-    <section className="editor-section" aria-labelledby="boards-heading">
+    <section className="editor-section" aria-labelledby="boards-heading" data-disclosure-list>
       <div className="editor-section-heading"><h2 id="boards-heading">Boards</h2>
-        <button type="button" className="secondary" disabled={!options.length} onClick={() => change(playlist => ({
-          ...playlist, boards: [...playlist.boards, { key: key(), board: options[0].id }],
-        }))}>Add board</button>
+        <button type="button" className="secondary" disabled={!options.length} onClick={() => { const newVisit = { key: key(), board: options[0].id }; setNewKey(newVisit.key); change(playlist => ({ ...playlist, boards: [...playlist.boards, newVisit] })) }}>Add board</button>
       </div>
+      {playlist.boards.length > 0 && <ExpandControls />}
       {!options.length && <p className="editor-muted">Give an initialized board an ID in config.json to add it to a playlist.</p>}
       {options.length > 0 && playlist.boards.length === 0 && <p className="editor-muted">Add at least one board to this playlist.</p>}
       {playlist.boards.map((visit, index) => {
@@ -272,6 +284,7 @@ function VisitList({ playlist, options, change }: EditorPart & { options: BoardO
         }
         return (
           <div className="editor-row" key={visit.key}>
+            <Disclosure initialOpen={visit.key === newKey} summary={`${boardOption?.name || visit.board || 'Choose board'} · ${visit.durationSeconds === undefined ? 'Default duration' : `${visit.durationSeconds}s`}${visit.conditional ? ' · Conditional' : ''}`}>
             <div className="editor-grid editor-visit-fields">
               <label>Board {index + 1}
                 <select value={visit.board} onChange={event => update({ board: event.target.value })}>
@@ -285,6 +298,7 @@ function VisitList({ playlist, options, change }: EditorPart & { options: BoardO
                   onChange={event => update({ durationSeconds: event.target.value === '' ? undefined : event.target.valueAsNumber })} />
               </label>
             </div>
+            </Disclosure>
             <div className="editor-row-actions">
               {visit.conditional && <span className="editor-muted">Conditional visit</span>}
               <button type="button" className="text-button" aria-label={`Move ${name} up`} disabled={index === 0} onClick={() => move(index, -1)}>↑</button>
@@ -299,13 +313,13 @@ function VisitList({ playlist, options, change }: EditorPart & { options: BoardO
 }
 
 function WindowList({ playlist, change }: EditorPart) {
+  const [newKey, setNewKey] = useState<number>()
   return (
-    <section className="editor-section" aria-labelledby="windows-heading">
+    <section className="editor-section" aria-labelledby="windows-heading" data-disclosure-list>
       <div className="editor-section-heading"><h2 id="windows-heading">Weekly windows</h2>
-        <button type="button" className="secondary" onClick={() => change(playlist => ({
-          ...playlist, windows: [...playlist.windows, { key: key(), start: '07:00', end: '09:00' }],
-        }))}>Add window</button>
+        <button type="button" className="secondary" onClick={() => { const window = { key: key(), start: '07:00', end: '09:00' }; setNewKey(window.key); change(playlist => ({ ...playlist, windows: [...playlist.windows, window] })) }}>Add window</button>
       </div>
+      {playlist.windows.length > 0 && <ExpandControls />}
       {playlist.windows.length === 0 && <p className="editor-muted">Set a time window, or select this playlist as the default.</p>}
       {playlist.windows.map((window, index) => {
         const selectedDays = window.days ?? days
@@ -314,6 +328,7 @@ function WindowList({ playlist, change }: EditorPart) {
         }
         return (
           <div className="editor-row" key={window.key}>
+            <Disclosure initialOpen={window.key === newKey} summary={`${window.days?.join(', ') || 'Every day'} · ${window.start || '?'}–${window.end || '?'}`}>
             <div className="editor-grid">
               <label>Start time<input type="time" required value={window.start} onChange={event => update({ start: event.target.value })} /></label>
               <label>End time<input type="time" required value={window.end} onChange={event => update({ end: event.target.value })} /></label>
@@ -324,6 +339,7 @@ function WindowList({ playlist, change }: EditorPart) {
                 update({ days: next.length === days.length ? undefined : next })
               }}>{day}</button>)}
             </div>
+            </Disclosure>
             <div className="editor-row-actions">
               <button type="button" className="text-button remove" aria-label={`Remove window ${index + 1}`} onClick={() => change(playlist => ({ ...playlist, windows: playlist.windows.filter(entry => entry.key !== window.key) }))}>Remove window</button>
             </div>

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import type { FormEvent, ReactNode } from 'react'
+import { Disclosure, ExpandControls, revealInvalid, useDraftGuard } from './editor-ui'
 
 type BoardType = { plugin: string; boardId: string; name?: string; datasourceType?: string; eventType?: string }
 type Field = { description?: string; numeric?: boolean; enumValues?: string[]; unit?: string }
@@ -67,6 +68,7 @@ export function BoardsEditor() {
   const [baseline, setBaseline] = useState('')
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
+  const [section, setSection] = useState('regular')
   const [external, setExternal] = useState(false)
   const [error, setError] = useState('')
   const currentRevision = useRef('')
@@ -134,6 +136,7 @@ export function BoardsEditor() {
   }, [revision, saving, loading])
 
   async function reload() {
+    if (dirty && !window.confirm('Reloading discards unsaved changes. Continue?')) return
     setLoading(true)
     setError('')
     try {
@@ -147,6 +150,24 @@ export function BoardsEditor() {
   async function save(event: FormEvent) {
     event.preventDefault()
     if (!draft || saving || external || view?.restartFields?.length) return
+    for (const [category, rows] of [['regular', draft.boards], ['alerts', draft.alertBoards]] as const) {
+      for (const board of rows) {
+        if (!board.json.trim() || board.json === board.config) continue
+        try {
+          const config: unknown = JSON.parse(board.json)
+          if (!config || typeof config !== 'object' || Array.isArray(config)) throw new Error()
+        } catch {
+          setSection(category)
+          setError(`Advanced configuration for ${board.plugin}/${board.boardId} must be a JSON object.`)
+          requestAnimationFrame(() => {
+            const row = document.querySelector<HTMLElement>(`[data-board-key="${board.key}"]`)
+            row?.querySelectorAll('details').forEach(details => { details.open = true })
+            row?.querySelector('textarea')?.focus()
+          })
+          return
+        }
+      }
+    }
     setSaving(true)
     setError('')
     try {
@@ -169,6 +190,7 @@ export function BoardsEditor() {
   }
 
   const dirty = draft !== undefined && JSON.stringify(draft) !== baseline
+  useDraftGuard(dirty)
   const needsRestart = view?.restartFields?.join(', ')
   const sources = view?.datasources ?? []
   const boards = view?.boardTypes ?? []
@@ -188,9 +210,12 @@ export function BoardsEditor() {
         </div>
       )}
       {draft && view ? (
-        <form onSubmit={save} className="editor boards-editor">
+        <form onSubmit={save} onInvalidCapture={event => revealInvalid(event, setSection, setError)} className="editor boards-editor">
           <fieldset disabled={saving || loading || !!needsRestart}>
-            <EditorList title="Regular boards" singular="board" rows={draft.boards} change={rows => update('boards', rows)}
+            <nav className="editor-tabs" aria-label="Board categories">
+              {[['regular', 'Regular boards'], ['alerts', 'Alert boards'], ['overrides', 'Override rules']].map(([value, label]) => <button type="button" key={value} className="secondary" aria-current={section === value ? 'page' : undefined} onClick={() => setSection(value)}>{label}</button>)}
+            </nav>
+            <div hidden={section !== 'regular'} data-editor-section="regular"><EditorList title="Regular boards" singular="board" rows={draft.boards} change={rows => update('boards', rows)}
               add={boards.length ? () => ({ key: key(), id: '', plugin: '', boardId: '', json: '' }) : undefined}
               empty={boards.length ? 'No regular boards configured.' : 'No board types are available from loaded plugins.'}
               render={(board, change) => <>
@@ -210,6 +235,7 @@ export function BoardsEditor() {
                 </div>
                 <BoardFields board={board} types={boards} sources={sources} change={change} />
               </>}
+              summary={board => `${board.id || 'Untitled board'} · ${boards.find(type => type.plugin === board.plugin && type.boardId === board.boardId)?.name || board.boardId || 'Choose type'} · ${board.datasource || 'Automatic datasource'} · ${board.durationSeconds === undefined ? 'Default duration' : `${board.durationSeconds}s`}`}
               blocked={board => {
                 if (!board.id) return
                 const playlists = view.playlistReferences?.[board.id] ?? []
@@ -217,22 +243,24 @@ export function BoardsEditor() {
                 if (!playlists.length && !rules.length) return
                 return <>
                   {playlists.length > 0 && <p>Remove references to this board from <a href="#playlists">Playlists</a> ({playlists.join(', ')}) before deleting it.</p>}
-                  {rules.length > 0 && <p>Retarget or remove override {rules.length === 1 ? 'rule' : 'rules'} {rules.join(', ')} below before deleting this board.</p>}
+                  {rules.length > 0 && <p>Retarget or remove override {rules.length === 1 ? 'rule' : 'rules'} {rules.join(', ')} in Override rules before deleting this board.</p>}
                 </>
-              }} />
-            <EditorList title="Alert boards" singular="alert board" rows={draft.alertBoards} change={rows => update('alertBoards', rows)}
+              }} /></div>
+            <div hidden={section !== 'alerts'} data-editor-section="alerts"><EditorList title="Alert boards" singular="alert board" rows={draft.alertBoards} change={rows => update('alertBoards', rows)}
               add={alerts.length ? () => ({ key: key(), plugin: '', boardId: '', datasource: '', json: '' }) : undefined}
               empty={alerts.length ? 'No alert boards configured.' : 'No alert board types are available from loaded plugins.'}
+              summary={board => `${alerts.find(type => type.plugin === board.plugin && type.boardId === board.boardId)?.name || board.boardId || 'Choose type'} · ${board.datasource || 'Choose datasource'}`}
               render={(board, change) => <>
                 <BoardFields board={board} types={alerts} sources={sources} change={change} alert />
                 <div className="editor-grid boards-fields">
                   <Seconds min={1} label="Minimum duration (seconds)" value={board.minDurationSeconds} change={minDurationSeconds => change({ minDurationSeconds })} />
                   <Seconds min={1} label="Maximum duration (seconds)" value={board.maxDurationSeconds} change={maxDurationSeconds => change({ maxDurationSeconds })} />
                 </div>
-              </>} />
-            <EditorList<Override & Row> title="Saved override rules" singular="override rule" rows={draft.overrides} change={rows => update('overrides', rows)}
+              </>} /></div>
+            <div hidden={section !== 'overrides'} data-editor-section="overrides"><EditorList<Override & Row> title="Saved override rules" singular="override rule" rows={draft.overrides} change={rows => update('overrides', rows)}
               add={targets.length && conditionSources.length ? () => ({ key: key(), board: '', when: {} }) : undefined}
               empty={!targets.length ? 'Give a regular board an ID to use it in a rule.' : !conditionSources.length ? 'Override rules require a running datasource that exposes scheduling fields.' : 'No override rules configured.'}
+              summary={rule => `${rule.board || 'Choose board'} · Priority ${rule.priority ?? 0} · ${rule.when.field ? `${rule.when.datasource || 'Datasource'} / ${rule.when.field}` : rule.when.all ? 'Match all conditions' : rule.when.any ? 'Match any condition' : 'Configure condition'}`}
               render={(rule, change) => <>
                 <div className="editor-grid boards-fields">
                   <label>Target board
@@ -248,7 +276,7 @@ export function BoardsEditor() {
                   <Seconds min={1} label="Duration (seconds)" value={rule.durationSeconds} change={durationSeconds => change({ durationSeconds })} />
                 </div>
                 <ConditionEditor condition={rule.when} sources={conditionSources} change={when => change({ when })} />
-              </>} />
+              </>} /></div>
           </fieldset>
           <div className="editor-save">
             <div aria-live="polite" className="editor-save-status">
@@ -264,10 +292,11 @@ export function BoardsEditor() {
   )
 }
 
-function EditorList<T extends Row>({ title, singular, rows, change, add, empty, render, blocked }: {
+function EditorList<T extends Row>({ title, singular, rows, change, add, empty, render, blocked, summary }: {
   title: string; singular: string; rows: T[]; change: (rows: T[]) => void; add?: () => T; empty: string
-  render: (row: T, update: (values: Partial<T>) => void) => ReactNode; blocked?: (row: T) => ReactNode
+  summary: (row: T) => string; render: (row: T, update: (values: Partial<T>) => void) => ReactNode; blocked?: (row: T) => ReactNode
 }) {
+  const [newKey, setNewKey] = useState<number>()
   function move(index: number, direction: number) {
     const order = [...rows]
     const next = index + direction
@@ -276,19 +305,21 @@ function EditorList<T extends Row>({ title, singular, rows, change, add, empty, 
     change(order)
   }
   return (
-    <section className="panel editor-panel" aria-label={title}>
+    <section className="panel editor-panel" aria-label={title} data-disclosure-list>
       <div className="editor-section-heading">
         <h2>{title}</h2>
-        <button type="button" className="secondary" disabled={!add} onClick={() => add && change([...rows, add()])}>Add {singular}</button>
+        <button type="button" className="secondary" disabled={!add} onClick={() => { if (add) { const row = add(); setNewKey(row.key); change([...rows, row]) } }}>Add {singular}</button>
       </div>
+      {rows.length > 0 && <ExpandControls />}
       {!rows.length && <p className="editor-muted">{empty}</p>}
       {rows.map((row, index) => {
         const label = `${singular} ${index + 1}`
         const reason = blocked?.(row)
         return (
-          <div key={row.key} className="editor-row boards-row" role="group" aria-label={label}>
-            {singular === 'override rule' && <h3>Rule {index + 1}</h3>}
-            {render(row, values => change(rows.map(entry => entry.key === row.key ? { ...entry, ...values } : entry)))}
+          <div key={row.key} data-board-key={row.key} className="editor-row boards-row" role="group" aria-label={label}>
+            <Disclosure summary={summary(row)} initialOpen={row.key === newKey}>
+              {render(row, values => change(rows.map(entry => entry.key === row.key ? { ...entry, ...values } : entry)))}
+            </Disclosure>
             {reason && <div className="editor-muted boards-dependencies">{reason}</div>}
             <div className="editor-row-actions">
               <button type="button" className="text-button" aria-label={`Move ${label} up`} disabled={index === 0} onClick={() => move(index, -1)}>↑</button>
