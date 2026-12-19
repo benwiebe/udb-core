@@ -72,7 +72,7 @@ The `plugins` config block supplies credentials and settings. A referenced plugi
 
 The [package targets](SETUP.md#transfer-a-build) produce matched executable bundles for transfer to a Pi. Build with the defaults or provide `PLUGINS` to choose which plugins go into Core. See [ROADMAP.md](ROADMAP.md) for the planned standalone udb-builder workflow.
 
-The `plugin_imports.go` file is managed by udb-builder. Developers can also edit it manually.
+Setting `PLUGINS` invokes `scripts/build-with-plugins.sh`, which runs `go get` for the listed modules and regenerates `cmd/udb-core/plugin_imports.go`. Developers can also edit the file manually; builds without `PLUGINS` use its existing imports.
 
 ### Datasource Initialization
 
@@ -196,11 +196,11 @@ Datasources are responsible for their own background fetch loop, started in `Sta
 
 **Plugin-owned data.** A regular datasource exposes its cached value through `GetData() any` in the library contract. Boards interpret that value using their own data types. Core calls the library interfaces for runtime wiring and scheduling.
 
-**Static linking over dynamic `.so` loading** — Go's `plugin` package requires plugins to be compiled with the exact same Go version and toolchain as the host binary, is Linux-only, and provides no real isolation. Since builds were already coupled in practice, we lean into that: everything is one build. ABI mismatch, toolchain pinning, and cross-compilation complexity all disappear. The tradeoff is that adding a new plugin requires a rebuild, which udb-builder handles transparently.
+**Static linking over dynamic `.so` loading** — Go's `plugin` package requires plugins to be compiled with the exact same Go version and toolchain as the host binary, is Linux-only, and provides no real isolation. Since builds were already coupled in practice, we lean into that: everything is one build. ABI mismatch, toolchain pinning, and cross-compilation complexity all disappear. The tradeoff is that adding a new plugin requires a rebuild. The planned udb-builder is intended to automate custom builds.
 
-**`plugin_imports.go` as the plugin manifest** — blank imports in a single file make the set of included plugins explicit and diffable. udb-builder generates this file; developers can also edit it manually. The file is committed so the binary's plugin set is reproducible from source.
+**`plugin_imports.go` as the plugin manifest** — blank imports in a single file make the set of included plugins explicit and diffable. The build script generates this file when `PLUGINS` is set; developers can also edit it manually. The file is committed so the binary's plugin set is reproducible from source.
 
-**`go.work` workspace** — `udb-core`, `udb-plugin-library`, and plugins under active development are linked via a Go workspace, avoiding the need to push and tag releases during development. Production builds (via udb-builder) use tagged releases via `go get`.
+**`go.work` workspace** — `udb-core`, `udb-plugin-library`, and plugins under active development are linked via a Go workspace, avoiding the need to push and tag releases during development. Standalone builds use the module versions pinned in `go.mod`; the custom build script runs `go get` for the requested plugins.
 
 **Alert scheduling.** The plugin library defines alert board factories, datasource event contracts, and rendering helpers. Alert boards consume snapshots from compatible datasource events. Core registers optional publishers before datasource startup and only accepts events once the display hands off from startup to scheduling. Events carry a plugin-defined expiry and duration. The scheduler serializes alerts with regular rendering, then re-evaluates playlist windows and override facts before resuming. Scheduled off-hours cancel the active visit and clear queued events.
 

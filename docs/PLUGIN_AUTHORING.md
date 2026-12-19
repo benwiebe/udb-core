@@ -455,7 +455,7 @@ import (
 )
 ```
 
-When using **udb-builder**, users simply select your plugin by module path and the builder handles the import and compilation.
+Users can also select plugins by module path with `make build PLUGINS="<module> [<module> ...]"`. This regenerates the import file and runs `go get` for those modules. The planned **udb-builder** aims to simplify custom builds; see the [roadmap](ROADMAP.md).
 
 ## Config.json Wiring
 

@@ -12,9 +12,9 @@ The Boards screen supports adding, removing, and replacing regular and alert boa
 
 ## udb-builder (separate repo)
 
-A CLI tool that lets users build a custom UDB package with their chosen plugins without installing Go or Zig.
+A planned CLI tool to let users build a custom UDB package with their chosen plugins without installing Go or Zig. This project has not been started.
 
-**How it works:**
+**Planned workflow:**
 
 1. User picks plugins (by Go module path), target hardware (Pi Zero, Pi 4, Pi 5, etc.), and output location
 2. udb-builder downloads and caches the Go toolchain (like rustup) and Zig (for CGO cross-compilation of the LED matrix library)
@@ -36,7 +36,7 @@ Core ships an embedded web UI for trusted home networks. The Now screen provides
 - **Configuration editing.** Add browser editing for weekly off-hours and brightness windows.
 - **Package Upload:** Web-based upload for plugin updates, with installation and restart handled outside the unprivileged Core process.
 - **Live Display Preview:** Integrate the existing HTTP display's live PNG stream into the management UI, including when using a hardware display.
-- **System Status & Operations Dashboard:** Real-time view of active rotation, current showing board, display power state (Active / Dimmed / Sleep), CPU load, memory, and board temperature.
+- **System Status & Operations Dashboard.** Extend the Now screen with brightness, CPU load, memory, and board temperature.
 - **Hardware Registry View:** Visual mapping of all assigned GPIO pins and I2C addresses, showing active claims and verifying no conflicts.
 
 ### Ephemeral Runtime Controls vs. Persistent Config
