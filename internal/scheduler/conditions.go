@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/benwiebe/udb-core/internal/config"
+	"github.com/benwiebe/udb-core/internal/plugins"
 	"github.com/benwiebe/udb-plugin-library/types"
 )
 
@@ -51,6 +52,14 @@ type schedulingSourceInfo struct {
 }
 
 func schedulingCatalog(configured config.DatasourcesConfig, loaded, started map[string]types.Datasource) map[string]schedulingSourceInfo {
+	descriptors := make(map[string]plugins.DatasourceDescriptor, len(loaded))
+	for id, source := range loaded {
+		descriptors[id] = plugins.DescribeDatasource(source)
+	}
+	return schedulingCatalogFromDescriptors(configured, descriptors, started)
+}
+
+func schedulingCatalogFromDescriptors(configured config.DatasourcesConfig, descriptors map[string]plugins.DatasourceDescriptor, started map[string]types.Datasource) map[string]schedulingSourceInfo {
 	catalog := make(map[string]schedulingSourceInfo, len(configured))
 	for _, source := range configured {
 		info := catalog[source.Id]
@@ -61,11 +70,11 @@ func schedulingCatalog(configured config.DatasourcesConfig, loaded, started map[
 		if info.count != 1 {
 			continue
 		}
-		info.loaded = loaded[id] != nil
-		provider, ok := loaded[id].(types.SchedulingDatasource)
-		info.supports = ok
-		if ok {
-			info.fields = maps.Clone(provider.SchedulingFields())
+		descriptor, exists := descriptors[id]
+		info.loaded = exists
+		info.supports = descriptor.SupportsScheduling
+		if descriptor.SupportsScheduling {
+			info.fields = maps.Clone(descriptor.SchedulingFields)
 			for name, field := range info.fields {
 				field.EnumValues = slices.Clone(field.EnumValues)
 				info.fields[name] = field

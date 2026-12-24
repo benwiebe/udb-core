@@ -32,9 +32,13 @@ set display.type to http, run ./udb as your normal user, and open
 http://localhost:8080. Use Ctrl+C to stop. For systemd and hardware setup see
 https://github.com/benwiebe/udb-core/blob/main/docs/SETUP.md
 
-Open http://<pi-ip>:8081 to use the management UI on your home network.
-Set management.listen to change the address or port, or set management.enabled
-to false to disable it.
+Open http://<pi-ip>:8081 to use the management UI on your home network. By
+default, anyone who can reach it can operate UDB. Set management.listen to a
+specific IP and port (for example 127.0.0.1:8081), or set management.enabled
+to false to disable it. Add management.allowedOrigins for a local DNS name or
+reverse proxy. Optional management.basicAuth uses a username and password in
+your private config.json. Plain HTTP exposes credentials and traffic; use HTTPS
+or an encrypted tunnel on less trusted networks. See docs/SETUP.md online.
 INSTRUCTIONS
 (
     cd "$stage/files"

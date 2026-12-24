@@ -31,8 +31,9 @@ func settingsFrom(fields map[string]any) liveSettings {
 type configRevision = [sha256.Size]byte
 
 type PreparedConfig struct {
-	Boards []PlaylistBoardOption
-	Submit func(applied func())
+	Boards  []PlaylistBoardOption
+	Submit  func(applied func())
+	Discard func()
 }
 
 type appliedConfig struct {
@@ -45,7 +46,7 @@ type appliedConfig struct {
 type ScheduleEditor struct {
 	loader  *ConfigLoader
 	catalog BoardCatalog
-	prepare func(*RootConfig) (PreparedConfig, error)
+	prepare func(context.Context, *RootConfig) (PreparedConfig, error)
 
 	mu        sync.Mutex
 	observed  configRevision
@@ -55,10 +56,34 @@ type ScheduleEditor struct {
 }
 
 func NewScheduleEditor(loader *ConfigLoader, catalog BoardCatalog, boards []PlaylistBoardOption, prepare func(*RootConfig) (PreparedConfig, error)) *ScheduleEditor {
+	return NewScheduleEditorWithContext(loader, catalog, boards, func(_ context.Context, cfg *RootConfig) (PreparedConfig, error) { return prepare(cfg) })
+}
+
+func NewScheduleEditorWithContext(loader *ConfigLoader, catalog BoardCatalog, boards []PlaylistBoardOption, prepare func(context.Context, *RootConfig) (PreparedConfig, error)) *ScheduleEditor {
 	initial := settingsFrom(loader.fields)
 	editor := &ScheduleEditor{loader: loader, catalog: catalog, prepare: prepare, observed: loader.revision, submitted: initial}
 	editor.applied.Store(&appliedConfig{initial, boards})
 	return editor
+}
+
+// Reconcile serializes a runtime recovery with browser saves and file reloads.
+// The caller prepares from the latest submitted plan while holding this lock;
+// the scheduler acknowledges the recovered plan independently of file writes.
+func (editor *ScheduleEditor) Reconcile(prepare func() (PreparedConfig, error)) error {
+	editor.mu.Lock()
+	defer editor.mu.Unlock()
+	prepared, err := prepare()
+	if err != nil {
+		return err
+	}
+	if prepared.Submit == nil {
+		return errors.New("recovery did not provide a scheduler submission")
+	}
+	settings := editor.submitted
+	prepared.Submit(func() {
+		editor.applied.Store(&appliedConfig{settings, prepared.Boards})
+	})
+	return nil
 }
 
 // submit records a validated config and queues it for the display loop. The caller holds mu.
@@ -77,6 +102,7 @@ func (editor *ScheduleEditor) Watch(ctx context.Context) {
 	loader := editor.loader
 	logger := slog.With("path", loader.configPath)
 	lastReadError := ""
+	var lastWarnedRevision configRevision
 	inspect := func() {
 		editor.mu.Lock()
 		defer editor.mu.Unlock()
@@ -101,6 +127,12 @@ func (editor *ScheduleEditor) Watch(ctx context.Context) {
 			editLogger.Warn("config reload rejected", "err", err)
 			return
 		}
+		if revision != lastWarnedRevision {
+			for _, field := range unknownConfigFields(fields) {
+				editLogger.Warn("unknown configuration field ignored", "field", field)
+			}
+			lastWarnedRevision = revision
+		}
 		if restart := loader.restartFields(fields); len(restart) > 0 {
 			editLogger.Info("config reload requires restart", "fields", restart)
 			return
@@ -109,7 +141,7 @@ func (editor *ScheduleEditor) Watch(ctx context.Context) {
 		if ctx.Err() != nil || reflect.DeepEqual(settings, editor.submitted) {
 			return
 		}
-		prepared, err := editor.prepare(candidate)
+		prepared, err := editor.prepare(ctx, candidate)
 		if err != nil {
 			editor.rejected = err.Error()
 			editLogger.Warn("config reload rejected", "err", err)
@@ -141,7 +173,7 @@ func (editor *ScheduleEditor) Watch(ctx context.Context) {
 
 func (loader *ConfigLoader) restartFields(fields map[string]any) []string {
 	var changed []string
-	for _, field := range []string{"display", "plugins", "datasources", "management"} {
+	for _, field := range []string{"display", "plugins", "datasources", "management", "startup", "rendering"} {
 		if !reflect.DeepEqual(loader.fields[field], fields[field]) {
 			changed = append(changed, field)
 		}

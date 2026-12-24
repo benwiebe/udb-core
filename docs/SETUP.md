@@ -56,6 +56,26 @@ Use `zip` and Node.js 22.12 or newer with npm on the build machine, and `unzip` 
 
 Copy the archive to the target and extract it into a directory. The archive includes executables with their final names, an example configuration, and `START_HERE.txt`. Keep your existing `config.json` when upgrading. For a new install, use the supplied example. Cross-build targets `make build-pi` and `make build-pi-zero` also produce separate binaries if you need to inspect them individually.
 
+### Management access
+
+The management UI is enabled on all interfaces at port 8081 by default. Any
+client that can reach it can operate UDB. Disable it with `"management": {"enabled": false}`
+or bind it to a specific address, for example `"listen": "127.0.0.1:8081"` or a
+private VPN address.
+
+For a local DNS name or HTTPS reverse proxy, add the browser-facing origin, for
+example `"allowedOrigins": ["http://scoreboard.home.arpa:8081"]`. Requests must
+use the matching Host and origin. A reverse proxy must preserve the browser-facing
+Host. If the proxy provides authentication, bind Core to loopback and protect
+both the UI and API at the proxy.
+
+To enable the browser's Basic Auth prompt, add `"basicAuth": {"username":
+"operator", "password": "replace-with-a-private-password"}` under `management`
+in your local config. Keep that file private (for example, mode 600); these
+credentials are not editable through the UI. Basic Auth over plain HTTP exposes
+the credentials and traffic to network observers. Use HTTPS or an encrypted
+tunnel on less trusted networks. Management settings require a restart.
+
 ### Web UI development
 
 Set `display.type` to `stub` and `management.listen` to `127.0.0.1:8081` in your local `config.json`. Run `make build` and start `./udb` from the config directory. In a second terminal, run `npm --prefix web ci` followed by `npm --prefix web run dev`. Open `http://127.0.0.1:5173`. Vite proxies `/api` to Core. To try the packaged site locally, build with `make package` and open `http://127.0.0.1:8081` once that copy of UDB is running.

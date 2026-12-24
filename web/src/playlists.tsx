@@ -4,10 +4,10 @@ import { Disclosure, ExpandControls, revealInvalid, useDraftGuard } from './edit
 
 type BoardOption = { id: string; name: string; durationSeconds: number }
 type Visit = { source?: number; conditional?: boolean; board: string; durationSeconds?: number }
-type Window = { days?: string[]; start: string; end: string }
+type Window = { source?: number; days?: string[]; start: string; end: string }
 type Playlist = { source?: number; conditional?: boolean; id: string; priority: number; windows: Window[] | null; boards: Visit[] }
 type Settings = { defaultPlaylist: string; playlists: Playlist[] }
-type View = Settings & { boards: BoardOption[]; timezone: string; applied: boolean; reloadError?: string; restartFields?: string[]; warning?: string }
+type View = Settings & { boards: BoardOption[]; timezone: string; applied: boolean; reloadError?: string; restartFields?: string[]; warning?: string; unknownFields?: string[] }
 type DraftPlaylist = Omit<Playlist, 'boards' | 'windows'> & { key: number; boards: (Visit & { key: number })[]; windows: (Window & { key: number })[] }
 type Draft = { defaultKey?: number; playlists: DraftPlaylist[] }
 
@@ -96,6 +96,8 @@ export function PlaylistEditor() {
             applied: incoming.view.applied,
             reloadError: incoming.view.reloadError,
             restartFields: incoming.view.restartFields,
+            warning: incoming.view.warning,
+            unknownFields: incoming.view.unknownFields,
             ...(incoming.revision === revision && { boards: incoming.view.boards }),
           }))
         }
@@ -243,6 +245,7 @@ export function PlaylistEditor() {
             <div aria-live="polite" className="editor-save-status">
               {saving ? 'Saving…' : dirty ? 'Unsaved changes' : external ? 'File changed' : needsRestart || view.reloadError ? '' : view.applied ? 'Saved and applied' : 'Saved · waiting for scheduler'}
               {view.warning && <p>{view.warning}</p>}
+              {!!view.unknownFields?.length && <p>Unknown configuration fields are ignored: {view.unknownFields.join(', ')}. Check spelling or the UDB version.</p>}
             </div>
             <button type="button" className="secondary" disabled={loading || saving} onClick={() => void reload()}>Reload</button>
             <button className="primary" disabled={!dirty || saving || loading || external || !!needsRestart}>Save playlists</button>
@@ -284,7 +287,7 @@ function VisitList({ playlist, options, change }: EditorPart & { options: BoardO
         }
         return (
           <div className="editor-row" key={visit.key}>
-            <Disclosure initialOpen={visit.key === newKey} summary={`${boardOption?.name || visit.board || 'Choose board'} · ${visit.durationSeconds === undefined ? 'Default duration' : `${visit.durationSeconds}s`}${visit.conditional ? ' · Conditional' : ''}`}>
+            <Disclosure initialOpen={visit.key === newKey} summary={`${boardOption?.name || visit.board || 'Choose board'} · ${visit.durationSeconds === undefined ? 'Board duration' : visit.durationSeconds === 0 ? 'Indefinite' : `${visit.durationSeconds}s`}${visit.conditional ? ' · Conditional' : ''}`}>
             <div className="editor-grid editor-visit-fields">
               <label>Board {index + 1}
                 <select value={visit.board} onChange={event => update({ board: event.target.value })}>
@@ -294,7 +297,7 @@ function VisitList({ playlist, options, change }: EditorPart & { options: BoardO
               </label>
               <label>Duration (seconds)
                 <input type="number" min="0" step="1" max="9223372036" value={visit.durationSeconds ?? ''}
-                  placeholder={boardOption ? `Default (${boardOption.durationSeconds}s)` : 'Board default'}
+                  placeholder={boardOption ? (boardOption.durationSeconds === 0 ? 'Default (indefinite)' : `Default (${boardOption.durationSeconds}s)`) : 'Board default'}
                   onChange={event => update({ durationSeconds: event.target.value === '' ? undefined : event.target.valueAsNumber })} />
               </label>
             </div>

@@ -24,6 +24,7 @@ type StartupRotation struct {
 	Plan       RotationPlan
 	Alerts     *AlertQueue
 	AllowEmpty bool
+	Degraded   bool
 	Playback   *PlaybackController
 }
 
@@ -96,6 +97,10 @@ func RunWithSplash(ctx context.Context, d display.ScheduledDisplay, power *Power
 			}
 			if result.AllowEmpty || reload != nil || result.Alerts.HasRoutes() || (result.Plan.playlists != nil && result.Plan.playlists.conditional) {
 				r.blank = image.NewGray(splashFrame(false).Bounds())
+				if result.Degraded {
+					size := splashFrame(false).Bounds().Size()
+					r.blank = display.StartupDegraded(size.X, size.Y)
+				}
 			}
 			r.alerts = result.Alerts
 			r.reload = reload
@@ -165,6 +170,7 @@ func (r *rotationReload) takeStartup(result *startupResult) {
 		}
 		return
 	}
+	r.updates.SetInitial(result.Plan)
 	if r.current == nil {
 		plan := result.Plan
 		r.current = &plan

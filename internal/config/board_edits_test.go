@@ -106,3 +106,51 @@ func TestBoardSaveUpdatesOneRevisionAndPreservesUneditedSettings(t *testing.T) {
 		}
 	}
 }
+
+func TestCancelledConfigSaveDiscardsPreparedCandidate(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.json")
+	if err := os.WriteFile(path, []byte(`{"boards":[]}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	loader := NewConfigLoaderWithPath(path)
+	if err := loader.Load(); err != nil {
+		t.Fatal(err)
+	}
+	discarded := false
+	editor := NewScheduleEditor(loader, BoardCatalog{}, nil, func(*RootConfig) (PreparedConfig, error) {
+		return PreparedConfig{Submit: func(func()) { t.Fatal("submitted canceled save") }, Discard: func() { discarded = true }}, nil
+	})
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	_, _, _, _, err := editor.commitEdit(ctx, []byte(`{"boards":[{"id":"test","plugin":"p","boardId":"b"}]}`), loader.revision, ErrBoardInvalid)
+	if !errors.Is(err, context.Canceled) || !discarded {
+		t.Fatalf("error=%v discarded=%v", err, discarded)
+	}
+}
+
+func TestBoardSaveRejectsDuplicatePluginJSONWithoutChangingFile(t *testing.T) {
+	initial := `{"boards":[{"id":"clock","plugin":"p","boardId":"b","config":{"valid":true}}]}`
+	path := filepath.Join(t.TempDir(), "config.json")
+	if err := os.WriteFile(path, []byte(initial), 0600); err != nil {
+		t.Fatal(err)
+	}
+	loader := NewConfigLoaderWithPath(path)
+	if err := loader.Load(); err != nil {
+		t.Fatal(err)
+	}
+	editor := NewScheduleEditor(loader, BoardCatalog{}, nil, func(*RootConfig) (PreparedConfig, error) {
+		return PreparedConfig{Submit: func(func()) { t.Fatal("submitted invalid config") }}, nil
+	})
+	view, revision, err := editor.Boards()
+	if err != nil {
+		t.Fatal(err)
+	}
+	view.Boards[0].ConfigJSON = `{"nested":{"x":1,"x":2}}`
+	if _, _, err := editor.SaveBoards(context.Background(), revision, view.BoardSettings); !errors.Is(err, ErrBoardInvalid) {
+		t.Fatalf("expected invalid edit, got %v", err)
+	}
+	saved, err := os.ReadFile(path)
+	if err != nil || string(saved) != initial {
+		t.Fatalf("invalid save changed file: %s %v", saved, err)
+	}
+}

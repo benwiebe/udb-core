@@ -64,6 +64,10 @@ func NewRuntimeScheduleCompiler(datasources config.DatasourcesConfig, loaded, st
 	return &ScheduleCompiler{catalog: schedulingCatalog(datasources, loaded, started)}
 }
 
+func NewRuntimeScheduleCompilerWithCatalog(datasources config.DatasourcesConfig, catalog map[string]plugins.DatasourceDescriptor, started map[string]types.Datasource) *ScheduleCompiler {
+	return &ScheduleCompiler{catalog: schedulingCatalogFromDescriptors(datasources, catalog, started)}
+}
+
 func (c *ScheduleCompiler) Compile(scheduling config.SchedulingConfig, reloading bool) (RotationPlan, error) {
 	return c.compile(scheduling, c.configured, c.initialized, nil, reloading, false)
 }
@@ -76,7 +80,7 @@ func (c *ScheduleCompiler) CompileRotation(scheduling config.SchedulingConfig, c
 func (c *ScheduleCompiler) compile(scheduling config.SchedulingConfig, configured config.BoardsConfig, initialized []plugins.BoardEntry, alerts []plugins.AlertBoardEntry, reloading, managesBoards bool) (RotationPlan, error) {
 	initialized = slices.Clone(initialized)
 	sources := &schedulingSources{catalog: c.catalog, resolved: make(map[string]schedulingSource)}
-	playlists, err := newPlaylistSchedule(scheduling, configured, initialized, sources)
+	playlists, err := newPlaylistSchedule(scheduling, configured, initialized, sources, reloading)
 	if err != nil {
 		return RotationPlan{}, fmt.Errorf("invalid playlist schedule: %w", err)
 	}
@@ -99,10 +103,10 @@ func (c *ScheduleCompiler) compile(scheduling config.SchedulingConfig, configure
 // NewPlaylistSchedule resolves playlist references against initialized boards.
 // A nil schedule uses the top-level board rotation directly.
 func NewPlaylistSchedule(scheduling config.SchedulingConfig, configured config.BoardsConfig, initialized []plugins.BoardEntry) (*PlaylistSchedule, error) {
-	return newPlaylistSchedule(scheduling, configured, initialized, &schedulingSources{})
+	return newPlaylistSchedule(scheduling, configured, initialized, &schedulingSources{}, true)
 }
 
-func newPlaylistSchedule(scheduling config.SchedulingConfig, configured config.BoardsConfig, initialized []plugins.BoardEntry, sources *schedulingSources) (*PlaylistSchedule, error) {
+func newPlaylistSchedule(scheduling config.SchedulingConfig, configured config.BoardsConfig, initialized []plugins.BoardEntry, sources *schedulingSources, reloading bool) (*PlaylistSchedule, error) {
 	location, err := scheduleLocation(scheduling.Timezone)
 	if err != nil {
 		return nil, err
@@ -156,29 +160,34 @@ func newPlaylistSchedule(scheduling config.SchedulingConfig, configured config.B
 			if !exists {
 				return nil, fmt.Errorf("playlist %q references unknown board %q", cfg.ID, ref.Board)
 			}
-			if board == nil {
-				return nil, fmt.Errorf("playlist %q references board %q that could not be initialized", cfg.ID, ref.Board)
-			}
-			entry := *board
 			if ref.DurationSeconds != nil {
 				seconds := *ref.DurationSeconds
 				if seconds < 0 || int64(seconds) > math.MaxInt64/int64(time.Second) {
 					return nil, fmt.Errorf("playlist %q, board %q: durationSeconds must be between 0 and %d", cfg.ID, ref.Board, math.MaxInt64/int64(time.Second))
 				}
-				entry.Config.DurationSeconds = seconds
 			}
+			var entryCondition *condition
 			if ref.When != nil {
 				when, err := compileCondition(*ref.When, sources.resolve)
 				if err != nil {
 					return nil, fmt.Errorf("playlist %q, boards[%d] %q.when: %w", cfg.ID, i, ref.Board, err)
 				}
-				if p.entryConditions == nil {
-					p.entryConditions = make([]*condition, len(cfg.Boards))
-				}
-				p.entryConditions[i] = &when
+				entryCondition = &when
 				schedule.conditional = true
 			}
+			if board == nil {
+				if reloading {
+					return nil, fmt.Errorf("playlist %q references board %q that could not be initialized", cfg.ID, ref.Board)
+				}
+				schedule.conditional = true
+				continue
+			}
+			entry := *board
+			if ref.DurationSeconds != nil {
+				entry.Config.DurationSeconds = ref.DurationSeconds
+			}
 			p.boards = append(p.boards, entry)
+			p.entryConditions = append(p.entryConditions, entryCondition)
 		}
 
 		if len(cfg.Windows) != 0 {
@@ -237,6 +246,9 @@ func (p *playlist) inWindow(minute int) bool {
 }
 
 func (p *playlist) entryEligible(index int, now time.Time, facts []datasourceFacts) bool {
+	if p.boards[index].Health().Disabled() {
+		return false
+	}
 	if p.entryConditions == nil || p.entryConditions[index] == nil {
 		return true
 	}
@@ -259,7 +271,14 @@ func (p *playlist) eligible(now time.Time, facts []datasourceFacts) bool {
 
 func (s *PlaylistSchedule) choose(now time.Time, facts []datasourceFacts) *playlist {
 	if !s.conditional {
-		return s.at(now)
+		active := s.at(now)
+		if active != nil && active.eligible(now, facts) {
+			return active
+		}
+		if s.fallback != nil && s.fallback.eligible(now, facts) {
+			return s.fallback
+		}
+		return nil
 	}
 	minute := minuteOfWeek(now.In(s.location))
 	for _, p := range s.ordered {

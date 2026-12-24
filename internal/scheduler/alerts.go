@@ -37,13 +37,23 @@ func NewAlertQueue(boards []plugins.AlertBoardEntry, sources map[string]types.Da
 	q := &AlertQueue{ready: make(chan struct{}, 1)}
 	q.replaceRoutes(boards)
 	for id, source := range sources {
-		if publisher, ok := source.(types.AlertDatasource); ok {
-			publisher.SetAlertPublisher(func(event types.AlertEvent) bool {
-				return q.publish(id, event)
-			})
-		}
+		q.RegisterDatasource(id, source)
 	}
 	return q
+}
+
+// RegisterDatasource installs a publisher after Init and before Start.
+func (q *AlertQueue) RegisterDatasource(id string, source types.Datasource) {
+	if publisher, ok := source.(types.AlertDatasource); ok {
+		publisher.SetAlertPublisher(func(event types.AlertEvent) bool {
+			return q.publish(id, event)
+		})
+	}
+}
+
+// SetStartupRoutes installs routes prepared before the display loop starts.
+func (q *AlertQueue) SetStartupRoutes(boards []plugins.AlertBoardEntry) {
+	q.replaceRoutes(boards)
 }
 
 // KeepStarted removes routes for datasources whose Start failed.
@@ -212,12 +222,17 @@ func (r *boardRotation) runAlerts(ctx context.Context) bool {
 			break
 		}
 		for _, target := range queued.targets {
+			if target.Health().Disabled() {
+				continue
+			}
 			event := queued.event
 			if !awake() || !time.Now().Before(event.ExpiresAt) {
 				break
 			}
 			event.Payload = bytes.Clone(event.Payload)
-			render, err := target.Board.PrepareAlert(event)
+			preparation, cancelPreparation := context.WithDeadline(ctx, event.ExpiresAt)
+			render, err := target.Board.PrepareAlert(preparation, event)
+			cancelPreparation()
 			if err != nil || render == nil {
 				slog.Warn("could not prepare alert board", "board", target.Config.BoardID, "type", event.Type, "err", err)
 				continue
@@ -229,15 +244,11 @@ func (r *boardRotation) runAlerts(ctx context.Context) bool {
 			if target.MaxDuration > 0 {
 				duration = min(duration, target.MaxDuration)
 			}
-			visit, cancel := context.WithCancel(ctx)
-			r.runDynamic(visit, target.Config.BoardID, duration, nil, func(timing types.RenderContext) types.AnimationFrame {
-				frame := render(timing)
-				if frame.Img == nil || frame.Duration <= 0 {
-					slog.Warn("invalid alert frame", "board", target.Config.BoardID, "type", event.Type)
-					cancel()
-				}
-				return frame
-			})
+			deadline := time.Now().Add(duration)
+			visit, cancel := context.WithDeadline(ctx, deadline)
+			valid, displayFailure, renderErr := r.runDynamic(visit, target.Config.BoardID, duration, nil, target.Transform, render)
+			outcome, visitErr := finishVisit(ctx, visit, deadline, valid, displayFailure, renderErr)
+			recordBoardVisit(target.Health(), target.Config.BoardID, outcome, visitErr)
 			cancel()
 			shown = true
 		}

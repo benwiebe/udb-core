@@ -45,7 +45,7 @@ func TestReloadInterruptsUnlimitedBoardAndWaitsForInFlightRender(t *testing.T) {
 					}
 					return time.Hour
 				}}
-				boards := []plugins.BoardEntry{makeEntry(old, 0), makeEntry(&fakeAnimatedBoard{
+				boards := []plugins.BoardEntry{makeEntry(old, 0), makeEntry(&fakeSequenceBoard{
 					frames: types.Animation{{Img: next, Duration: time.Hour}},
 				}, 60)}
 				boards[0].Config.ID, boards[1].Config.ID = "old", "new"
@@ -91,7 +91,7 @@ func TestReloadLetsActiveAlertFinishAndKeepsQueuedAlerts(t *testing.T) {
 		d := &alertTestDisplay{labels: map[image.Image]string{blankImg: "old", alertFrame: "alert", next: "new"}}
 		board := &testAlertBoard{render: render.StillAlert(alertFrame)}
 		queue, source := testAlertQueue(board)
-		boards := []plugins.BoardEntry{makeEntry(&fakeDynamicBoard{frameDuration: time.Hour}, 0), makeEntry(&fakeAnimatedBoard{
+		boards := []plugins.BoardEntry{makeEntry(&fakeDynamicBoard{frameDuration: time.Hour}, 0), makeEntry(&fakeSequenceBoard{
 			frames: types.Animation{{Img: next, Duration: time.Hour}},
 		}, 60)}
 		boards[0].Config.ID, boards[1].Config.ID = "old", "new"
@@ -144,7 +144,7 @@ func TestReloadDuringOffHoursAppliesForNextWake(t *testing.T) {
 		power := testOffHours(t, "UTC", config.WeeklyWindowConfig{Start: "00:00", End: "00:01"})
 		next := image.NewGray(image.Rect(0, 0, 1, 1))
 		d := &alertTestDisplay{labels: map[image.Image]string{blankImg: "old", next: "new"}}
-		boards := []plugins.BoardEntry{makeEntry(&fakeAnimatedBoard{
+		boards := []plugins.BoardEntry{makeEntry(&fakeSequenceBoard{
 			frames: types.Animation{{Img: next, Duration: time.Hour}},
 		}, 60)}
 		compiler := NewScheduleCompiler(nil, nil, nil, nil, nil)
@@ -191,7 +191,7 @@ func TestReloadReplacesFallbackWithoutScheduleChange(t *testing.T) {
 		next := image.NewGray(image.Rect(0, 0, 1, 1))
 		d := &alertTestDisplay{labels: map[image.Image]string{blankImg: "old", next: "new"}}
 		oldBoards := []plugins.BoardEntry{makeEntry(&fakeDynamicBoard{frameDuration: time.Hour}, 0)}
-		newBoards := []plugins.BoardEntry{makeEntry(&fakeAnimatedBoard{
+		newBoards := []plugins.BoardEntry{makeEntry(&fakeSequenceBoard{
 			frames: types.Animation{{Img: next, Duration: time.Hour}},
 		}, 60)}
 		compiler := NewScheduleCompiler(nil, nil, nil, nil, nil)

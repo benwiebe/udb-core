@@ -15,6 +15,7 @@ type DisplayStatus = {
   overrideUntil?: string
   nextTransition?: string
   playback?: PlaybackStatus
+  runtime?: { datasources: { id: string; state: string; reason?: string }[]; boards: { id?: string; plugin: string; boardId: string; kind: string; state: string; reason?: string; failures?: number }[] }
 }
 
 type Mode = 'wake' | 'sleep' | 'schedule'
@@ -162,6 +163,16 @@ function App() {
           {connected === false && <p className="detail-message" role="status">Trying to reconnect to UDB…</p>}
           {error?.area === 'power' && <p className="detail-message" role="alert">{error.message}</p>}
         </div>
+        {status?.runtime && <section className="panel" aria-labelledby="runtime-status">
+          <h2 id="runtime-status">Startup and board status</h2>
+          <p>Datasource readiness reports the initial snapshot, not ongoing connection health.</p>
+          {status.runtime.datasources.length > 0 && <><h3>Datasources</h3><ul>
+            {status.runtime.datasources.map((source, index) => <li key={`${source.id}-${index}`}><strong>{source.id || 'Unnamed datasource'}</strong>: {source.state}{source.reason && ` — ${source.reason}`}</li>)}
+          </ul></>}
+          {status.runtime.boards.length > 0 && <><h3>Boards</h3><ul>
+            {status.runtime.boards.map((board, index) => <li key={`${board.kind}-${board.plugin}-${board.boardId}-${index}`}><strong>{board.id || `${board.plugin}/${board.boardId}`}</strong> ({board.kind}): {board.state}{board.failures ? ` · ${board.failures} consecutive failures` : ''}{board.reason && ` — ${board.reason}`}</li>)}
+          </ul></>}
+        </section>}
         {status?.playback && <PlaybackControls view={status.playback} awake={!status.displayOff && !status.desiredOff}
           disabled={!connected || !!saving} error={error?.area === 'playback' ? error.message : ''}
           formatTime={formatTime} send={request => changeDisplay('playback', request)} />}

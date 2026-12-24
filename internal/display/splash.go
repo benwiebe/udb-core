@@ -34,6 +34,11 @@ func StartupFailure(width, height int) image.Image {
 	return startupFrame(width, height, "ERROR", "STOPPING", color.RGBA{R: 0xff, G: 0x59, B: 0x59, A: 0xff}, startupProgress{})
 }
 
+// StartupDegraded is shown while configured boards are unavailable.
+func StartupDegraded(width, height int) image.Image {
+	return startupFrame(width, height, "UDB", "NO BOARDS", color.RGBA{R: 0xff, G: 0xbe, B: 0x55, A: 0xff}, startupProgress{})
+}
+
 func startupFrame(width, height int, title, status string, titleColor color.Color, progress startupProgress) image.Image {
 	frame := image.NewRGBA(image.Rect(0, 0, max(0, width), max(0, height)))
 	draw.Draw(frame, frame.Bounds(), image.NewUniform(color.Black), image.Point{}, draw.Src)

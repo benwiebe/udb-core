@@ -74,7 +74,7 @@ func newBoardOverrideSchedule(configured []config.BoardOverrideConfig, boards co
 		if !exists {
 			return nil, fmt.Errorf("board_overrides[%d]: unknown board %q", i, rule.Board)
 		}
-		seconds := boardConfig.DurationSeconds
+		seconds := boardConfig.EffectiveDurationSeconds()
 		if rule.DurationSeconds != nil {
 			seconds = *rule.DurationSeconds
 		}
@@ -150,7 +150,7 @@ func (s *overrideSelection) refresh(now time.Time, facts []datasourceFacts) {
 			}
 			s.matched[i] = matches
 		}
-		if !matches {
+		if !matches || s.schedule.boards[rule.board].Health().Disabled() {
 			continue
 		}
 		if winner := s.winners[rule.board]; winner == nil || rule.priority > winner.priority {
@@ -173,7 +173,8 @@ func (s *overrideSelection) next(after int) (int, plugins.BoardEntry) {
 		index := (after + offset) % len(s.winners)
 		if s.eligible(index) {
 			entry := s.schedule.boards[index]
-			entry.Config.DurationSeconds = s.winners[index].duration
+			seconds := s.winners[index].duration
+			entry.Config.DurationSeconds = &seconds
 			return index, entry
 		}
 	}

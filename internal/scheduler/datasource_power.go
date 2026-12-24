@@ -31,9 +31,11 @@ func (s powerState) datasourceSleeping(now time.Time) bool {
 
 // StartDatasourcePower notifies optional sleep-aware sources before Start and
 // follows the schedule independently of board rendering and initialization.
-func StartDatasourcePower(ctx context.Context, power *PowerController, sources map[string]types.Datasource) {
+func StartDatasourcePower(ctx context.Context, power *PowerController, sources map[string]types.Datasource) <-chan struct{} {
+	done := make(chan struct{})
 	if power == nil || ctx.Err() != nil {
-		return
+		close(done)
+		return done
 	}
 	var aware []types.SleepAwareDatasource
 	for _, source := range sources {
@@ -42,7 +44,8 @@ func StartDatasourcePower(ctx context.Context, power *PowerController, sources m
 		}
 	}
 	if len(aware) == 0 {
-		return
+		close(done)
+		return done
 	}
 	set := func(sleeping bool) {
 		for _, source := range aware {
@@ -55,6 +58,7 @@ func StartDatasourcePower(ctx context.Context, power *PowerController, sources m
 		set(sleeping)
 	}
 	go func() {
+		defer close(done)
 		for ctx.Err() == nil {
 			state, changed := power.snapshot()
 			now := time.Now()
@@ -75,4 +79,5 @@ func StartDatasourcePower(ctx context.Context, power *PowerController, sources m
 			}
 		}
 	}()
+	return done
 }

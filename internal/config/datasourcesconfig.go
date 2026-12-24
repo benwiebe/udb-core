@@ -18,8 +18,9 @@ type DatasourcesConfig = []DatasourceConfig
 // Config is a JSON object containing the configuration for the datasource. This varies
 // depending on the datasource type.
 type DatasourceConfig struct {
-	Id           string          `json:"id"`
-	Plugin       string          `json:"plugin"`
-	DatasourceId string          `json:"datasourceId"`
-	Config       json.RawMessage `json:"config,omitempty"`
+	Id                    string          `json:"id"`
+	Plugin                string          `json:"plugin"`
+	DatasourceId          string          `json:"datasourceId"`
+	StartupTimeoutSeconds *int            `json:"startupTimeoutSeconds,omitempty"`
+	Config                json.RawMessage `json:"config,omitempty"`
 }

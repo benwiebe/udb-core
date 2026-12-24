@@ -75,30 +75,28 @@ A plugin that implements both factory methods satisfies `UdbCombinedPlugin`.
 
 ## Implementing a Board
 
-Every board implements the base `Board` interface plus one of the three render interfaces depending on how it animates.
+Every board implements the base `Board` interface and either `StaticBoard` or `DynamicBoard`. Core selects the render path from the implemented interface.
 
 ### Board Interface
 
 ```go
 type Board interface {
-    GetId() string
     GetName() string
-    GetSupportedDimensions() []BoardDimensions
-    GetType() BoardType
+    Sizing() BoardSizing
     GetDatasourceType() string
-    Init(config json.RawMessage, datasource Datasource, dimensions BoardDimensions) error
+    Init(ctx context.Context, config json.RawMessage, datasource Datasource, dimensions BoardDimensions) error
 }
 ```
 
-- **`GetSupportedDimensions()`** — return an empty slice to indicate the board handles any size. Otherwise list the panel dimensions you natively support (e.g. `{Width: 64, Height: 32}`). UDB uses this for future auto-scaling.
+- **`Sizing()`** — return `types.BoardSizing{}` when the board handles the actual display size. Otherwise list native sizes and an explicit scaling policy. Regular and alert boards use the same contract.
 - **`GetDatasourceType()`** — return a type string matching your datasource's `GetType()`, or `""` if the board needs no datasource. See [Type String Convention](#type-string-convention).
-- **`Init()`** — parse your board config from `config` (JSON), store the datasource for use in `Render()`, and use `dimensions` to pre-compute layout values such as font sizes and drawing coordinates. Core initializes each instance once. A live edit can initialize a replacement while the existing instance still renders. Return a non-nil error to decline initialization. At startup Core skips that instance. During a live edit Core rejects the candidate.
+- **`Init()`** — parse your board config from `config` (JSON), store the datasource for use in `Render()`, and use `dimensions` to pre-compute layout values such as font sizes and drawing coordinates. Core initializes each instance once. A live edit can initialize a replacement while the existing instance still renders. Honor cancellation and release resources before returning a non-nil error. Return a non-nil error to decline initialization. At startup Core skips that instance. During a live edit Core rejects the candidate.
 
 Core can ask a fresh regular board for its datasource type before calling
 `Init()`. Keep configuration and render state on the instance, and release
-temporary resources before returning from `Init()`. Board interfaces have
-no teardown method, so a board removed from a live rotation must be able to
-release its state when Core drops its references.
+temporary resources before returning from `Init()`. A board can implement the
+optional `types.BoardCloser` cleanup capability; Core closes the instance after
+it leaves service and its active calls have returned.
 
 ### Storing and Using a Datasource
 
@@ -109,7 +107,7 @@ type WeatherBoard struct {
     ds *WeatherDatasource // concrete type stored after Init
 }
 
-func (b *WeatherBoard) Init(_ json.RawMessage, ds types.Datasource, dims types.BoardDimensions) error {
+func (b *WeatherBoard) Init(_ context.Context, _ json.RawMessage, ds types.Datasource, dims types.BoardDimensions) error {
     typed, ok := ds.(*WeatherDatasource)
     if !ok {
         return fmt.Errorf("expected *WeatherDatasource, got %T", ds)
@@ -118,7 +116,7 @@ func (b *WeatherBoard) Init(_ json.RawMessage, ds types.Datasource, dims types.B
     return nil
 }
 
-func (b *WeatherBoard) Render(ctx types.RenderContext) types.AnimationFrame {
+func (b *WeatherBoard) Render(context.Context, types.RenderContext) (types.AnimationFrame, error) {
     data := b.ds.GetData().(WeatherData) // typed — no repeated assertion on unknown interface
     // ...
 }
@@ -127,7 +125,7 @@ func (b *WeatherBoard) Render(ctx types.RenderContext) types.AnimationFrame {
 If your board doesn't use a datasource, accept it but ignore it:
 
 ```go
-func (b *MyBoard) Init(_ json.RawMessage, _ types.Datasource, dims types.BoardDimensions) error {
+func (b *MyBoard) Init(_ context.Context, _ json.RawMessage, _ types.Datasource, dims types.BoardDimensions) error {
     // ...
 }
 ```
@@ -143,49 +141,31 @@ type MyStaticBoard struct {
     cachedImage image.Image
 }
 
-func (b *MyStaticBoard) GetType() types.BoardType { return types.BoardTypeStatic }
-
-func (b *MyStaticBoard) Init(cfg json.RawMessage, _ types.Datasource, dims types.BoardDimensions) error {
+func (b *MyStaticBoard) Init(_ context.Context, cfg json.RawMessage, _ types.Datasource, dims types.BoardDimensions) error {
     img := image.NewRGBA(image.Rect(0, 0, dims.Width, dims.Height))
     // draw to img using config values...
     b.cachedImage = img
     return nil
 }
 
-func (b *MyStaticBoard) Render() image.Image {
-    return b.cachedImage
+func (b *MyStaticBoard) Render(context.Context) (image.Image, error) {
+    return b.cachedImage, nil
 }
 ```
 
-#### Animated Board
+#### GIF playback
 
-Returns a full pre-baked sequence of frames. UDB cycles through them, repeating until the board's duration elapses.
-
-```go
-func (b *MyAnimatedBoard) GetType() types.BoardType { return types.BoardTypeAnimated }
-
-func (b *MyAnimatedBoard) Init(cfg json.RawMessage, _ types.Datasource, dims types.BoardDimensions) error {
-    // pre-build all frames using dims
-    return nil
-}
-
-func (b *MyAnimatedBoard) Render() types.Animation {
-    // types.Animation is []AnimationFrame
-    return []types.AnimationFrame{
-        {Img: b.frame1, Duration: 100 * time.Millisecond},
-        {Img: b.frame2, Duration: 100 * time.Millisecond},
-    }
-}
-```
+Use `render.DecodeGIF` and `GIFAnimation.Frame` from the plugin library to
+provide frames from a GIF in a dynamic board. The helper handles composition,
+visit-relative timing, file loop settings, and configurable cache limits. The
+Samples plugin's `gif` board demonstrates the pattern.
 
 #### Dynamic Board
 
 Called repeatedly on the render loop. Each call returns one frame; the frame's `Duration` controls how long to wait before calling again. Use this for live-updating data like scores or clocks.
 
 ```go
-func (b *MyDynamicBoard) GetType() types.BoardType { return types.BoardTypeDynamic }
-
-func (b *MyDynamicBoard) Init(cfg json.RawMessage, ds types.Datasource, dims types.BoardDimensions) error {
+func (b *MyDynamicBoard) Init(_ context.Context, cfg json.RawMessage, ds types.Datasource, dims types.BoardDimensions) error {
     typed, ok := ds.(*MyDatasource)
     if !ok {
         return fmt.Errorf("expected *MyDatasource, got %T", ds)
@@ -196,18 +176,18 @@ func (b *MyDynamicBoard) Init(cfg json.RawMessage, ds types.Datasource, dims typ
     return nil
 }
 
-func (b *MyDynamicBoard) Render(ctx types.RenderContext) types.AnimationFrame {
+func (b *MyDynamicBoard) Render(_ context.Context, ctx types.RenderContext) (types.AnimationFrame, error) {
     data := b.ds.GetData().(MyData)
     img := image.NewRGBA(image.Rect(0, 0, b.width, b.height))
     // draw current state using data, ctx.Now, and pre-computed layout...
     return types.AnimationFrame{
         Img:      img,
         Duration: time.Second,
-    }
+    }, nil
 }
 ```
 
-`Render` receives a `types.RenderContext`:
+`Render` also receives a visit context and returns an error when rendering fails. Honor cancellation and keep the returned image unchanged until the next render or the visit ends. Dynamic `Render` additionally receives a `types.RenderContext`:
 
 | Field | Meaning |
 |-------|---------|
@@ -240,13 +220,11 @@ func NewSingleColourBoard() *SingleColourBoard {
     return &SingleColourBoard{colour: color.White}
 }
 
-func (b *SingleColourBoard) GetId() string   { return "single-colour" }
 func (b *SingleColourBoard) GetName() string { return "Single Colour" }
-func (b *SingleColourBoard) GetSupportedDimensions() []types.BoardDimensions { return nil }
-func (b *SingleColourBoard) GetType() types.BoardType  { return types.BoardTypeStatic }
+func (b *SingleColourBoard) Sizing() types.BoardSizing { return types.BoardSizing{} }
 func (b *SingleColourBoard) GetDatasourceType() string { return "" }
 
-func (b *SingleColourBoard) Init(cfg json.RawMessage, _ types.Datasource, dims types.BoardDimensions) error {
+func (b *SingleColourBoard) Init(_ context.Context, cfg json.RawMessage, _ types.Datasource, dims types.BoardDimensions) error {
     if len(cfg) > 0 {
         var c struct{ Colour string `json:"colour"` }
         if err := json.Unmarshal(cfg, &c); err != nil {
@@ -262,8 +240,8 @@ func (b *SingleColourBoard) Init(cfg json.RawMessage, _ types.Datasource, dims t
     return nil
 }
 
-func (b *SingleColourBoard) Render() image.Image {
-    return b.cachedImage
+func (b *SingleColourBoard) Render(context.Context) (image.Image, error) {
+    return b.cachedImage, nil
 }
 ```
 
@@ -271,21 +249,35 @@ func (b *SingleColourBoard) Render() image.Image {
 
 ```go
 type Datasource interface {
-    GetId() string
     GetName() string
     GetType() string
-    Init(config json.RawMessage) error
+    Init(context.Context, json.RawMessage) error
     GetData() any
-    Start(ctx context.Context) error
+    Start(context.Context) error
+    Ready() <-chan struct{}
+    Stop() error
     DataChanged() <-chan struct{}
 }
 ```
 
-- **`GetType()`** — uniquely identifies what data this datasource provides. Must match the `GetDatasourceType()` of any board that uses it. See [Type String Convention](#type-string-convention).
-- **`Init(config)`** — called once after construction so the datasource can parse its JSON config. Validate config here and set up immutable state such as URLs, credentials, refresh intervals, or backend selection. Return a non-nil error to decline the datasource instance; it will be dropped before startup.
-- **`GetData()`** — returns the current cached data as `any`. Must be non-blocking. Never do network I/O here.
-- **`Start(ctx)`** — called once at startup before regular boards are initialized. Launch your background fetch goroutine here. Use `ctx` for cancellation — when the app shuts down (SIGINT/SIGTERM), the context is cancelled and your goroutine should exit. Return a non-nil error to signal that the datasource cannot start; it will be removed from the map and its board connections will be unavailable.
-- **`DataChanged()`** — return a channel that your datasource sends to whenever new data arrives and an immediate re-render is warranted. The scheduler selects on this channel alongside the frame timer, so a signal causes the board to re-render without waiting for the next tick. Return `nil` if you don't need push notifications — a nil channel blocks forever in a `select`, which is the correct no-op.
+`GetType` identifies the documented data contract and must match the board's
+`GetDatasourceType`. `Init` validates configuration and prepares local state
+without waiting for a remote service; clean up locally if it returns an error.
+Core may cancel its context during startup. `Start` starts background work and
+returns promptly; its separate context lasts for the instance's lifetime.
+
+`Ready` returns the same non-nil channel throughout the instance's life. Close it
+after publishing the first usable snapshot, including an empty valid result;
+a failed fetch is not ready. Do not close it merely because the source stops.
+`GetData` returns a prompt, concurrency-safe snapshot that remains unchanged
+for callers and never performs network I/O. Before readiness, a usable snapshot
+may be absent.
+
+Core cancels the lifetime and stops consumers before calling `Stop` once after
+successful initialization, even if `Start` failed or was skipped. A successful
+`Stop` means all work and publication have ceased. `DataChanged` returns a
+stable channel or nil; send only after publishing, allow notifications to
+coalesce, and never block or close it. Core owns its consumption.
 
 ### Optional sleep-aware datasources
 
@@ -329,12 +321,12 @@ Implement `udb_plugin_library.UdbAlertBoardPlugin` with `GetAlertBoardMap()`
 to expose alert board factories. Each `types.AlertBoard` declares the type it consumes through
 `AlertType()`. Its `Init` receives presentation config and display
 dimensions and can run during a live edit on a fresh instance. Its
-`PrepareAlert` receives one event snapshot per visit. Decode
+`PrepareAlert(ctx, event)` receives a cancellation context and one event snapshot per visit. Decode
 and validate the payload there and return a `types.AlertRenderer` that uses that snapshot.
 Return an error if the payload cannot be rendered.
 
-The renderer receives `types.RenderContext` and returns a
-`types.AnimationFrame` with an image and a positive duration. Use
+The renderer receives a cancellation context and `types.RenderContext`, and returns a
+`types.AnimationFrame` with an image and a positive duration, plus an error. Honor cancellation and keep the frame unchanged until the next render or visit end. Use
 `render.StillAlert(detailsImage)` from the plugin library's `render` package
 to hold a static image. To play an intro once and then show details, use:
 
@@ -347,86 +339,13 @@ of `render.StillAlert` for dynamic details. The helper reserves the requested
 details time by shortening the intro when needed and provides the details
 renderer with phase-relative `Elapsed` and `SlotDuration`.
 
-### Datasource with Background Refresh
+### Datasource examples
 
-```go
-type WeatherDatasource struct {
-    mu      sync.RWMutex
-    data    WeatherData
-    changed chan struct{}
-    city    string
-}
-
-func NewWeatherDatasource() *WeatherDatasource {
-    return &WeatherDatasource{changed: make(chan struct{}, 1)}
-}
-
-func (d *WeatherDatasource) GetType() string { return "yourname/my-plugin/weather" }
-
-func (d *WeatherDatasource) Init(cfg json.RawMessage) error {
-    var parsed struct {
-        City string `json:"city"`
-    }
-    if len(cfg) > 0 {
-        if err := json.Unmarshal(cfg, &parsed); err != nil {
-            return err
-        }
-    }
-    if parsed.City == "" {
-        return fmt.Errorf("weather datasource: city is required")
-    }
-    d.city = parsed.City
-    return nil
-}
-
-func (d *WeatherDatasource) GetData() any {
-    d.mu.RLock()
-    defer d.mu.RUnlock()
-    return d.data
-}
-
-func (d *WeatherDatasource) Start(ctx context.Context) error {
-    go func() {
-        ticker := time.NewTicker(5 * time.Minute)
-        defer ticker.Stop()
-        for {
-            select {
-            case <-ctx.Done():
-                return
-            case <-ticker.C:
-                data, err := fetchWeatherFromAPI(d.city)
-                if err != nil {
-                    continue
-                }
-                d.mu.Lock()
-                d.data = data
-                d.mu.Unlock()
-                // Non-blocking send: if the channel is already full, a re-render
-                // is already pending and we don't need to queue another.
-                select {
-                case d.changed <- struct{}{}:
-                default:
-                }
-            }
-        }
-    }()
-    return nil
-}
-
-func (d *WeatherDatasource) DataChanged() <-chan struct{} { return d.changed }
-```
-
-`GetData()` always returns immediately with the most recently cached value — it is called on the render path and must never block. The background goroutine started in `Start()` handles all I/O and exits cleanly when `ctx` is cancelled.
-
-### Datasource without Push Notifications
-
-If your datasource's data is always fresh on demand (e.g. reading from an in-process clock), implement no-op versions:
-
-```go
-func (d *MyDatasource) Init(_ json.RawMessage) error   { return nil }
-func (d *MyDatasource) Start(_ context.Context) error  { return nil }
-func (d *MyDatasource) DataChanged() <-chan struct{}   { return nil }
-```
+The Samples plugin includes an in-process time source and an interval alert
+source. Temporal's calendar datasources show background refresh, publication
+of snapshots, readiness after the first successful fetch, and cancellation. A
+source that does not need redraw notifications returns nil from `DataChanged`;
+it still provides `Ready` and `Stop`.
 
 ## Type String Convention
 
@@ -510,7 +429,8 @@ If your board needs a datasource, declare it and reference it:
 - [ ] `Board.Init()` accepts `dimensions BoardDimensions` and pre-computes all layout values that depend on display size
 - [ ] `Board.Init()` does the datasource type assertion once and stores the concrete type — not inside `Render()`
 - [ ] `Render()` uses values pre-computed in `Init()`; dynamic boards take their time from `ctx.Now`, not `time.Now()`
-- [ ] `Datasource.Start(ctx)` launches any background goroutine and returns immediately; goroutine exits when `ctx` is cancelled
-- [ ] `Datasource.DataChanged()` returns a channel (buffered, size 1) if push notifications are needed, or `nil` otherwise
+- [ ] `Datasource.Start(ctx)` launches background work and returns promptly; `Stop()` waits for it to finish
+- [ ] `Datasource.Ready()` returns a stable, non-nil channel closed only after a usable snapshot is published
+- [ ] `Datasource.DataChanged()` returns a stable, nonblocking notification channel or `nil`
 - [ ] `GetData()` never blocks — background goroutine handles fetching
 - [ ] `Render()` only constructs images from cached data — no I/O on the render path

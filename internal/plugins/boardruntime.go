@@ -1,9 +1,12 @@
 package plugins
 
+import udbctx "context"
+
 import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"maps"
 	"math"
 	"reflect"
@@ -12,6 +15,7 @@ import (
 	"time"
 
 	"github.com/benwiebe/udb-core/internal/config"
+	"github.com/benwiebe/udb-core/internal/display/frames"
 	library "github.com/benwiebe/udb-plugin-library"
 	"github.com/benwiebe/udb-plugin-library/types"
 )
@@ -19,26 +23,73 @@ import (
 // BoardRuntime builds candidates using only plugin and datasource instances
 // established at startup. A successful candidate can be installed by the caller.
 type BoardRuntime struct {
-	plugins PluginData
-	sources map[string]types.Datasource
-	dims    types.BoardDimensions
-	alerts  map[string][]string
+	ctx             udbctx.Context
+	initializations *BoardInitializations
+	plugins         PluginData
+	sources         map[string]types.Datasource
+	catalog         map[string]DatasourceDescriptor
+	unknownSources  bool
+	dims            types.BoardDimensions
+	scaling         types.ScalingPolicy
+	alerts          map[string][]string
+}
+
+func (r *BoardRuntime) SetContext(ctx udbctx.Context) { r.ctx = ctx }
+
+func (r *BoardRuntime) SetInitializations(g *BoardInitializations) { r.initializations = g }
+
+func (r *BoardRuntime) SetScalingPolicy(policy types.ScalingPolicy) {
+	r.scaling = policy
 }
 
 func NewBoardRuntime(plugins PluginData, sources map[string]types.Datasource, dims types.BoardDimensions) *BoardRuntime {
+	catalog := make(map[string]DatasourceDescriptor, len(sources))
+	for id, source := range sources {
+		catalog[id] = DescribeDatasource(source)
+	}
+	return NewBoardRuntimeWithCatalog(plugins, catalog, sources, dims)
+}
+
+func NewBoardRuntimeWithCatalog(plugins PluginData, catalog map[string]DatasourceDescriptor, sources map[string]types.Datasource, dims types.BoardDimensions) *BoardRuntime {
 	alerts := make(map[string][]string)
 	for id, source := range sources {
 		if provider, ok := source.(types.AlertDatasource); ok {
 			alerts[id] = slices.Clone(provider.AlertTypes())
 		}
 	}
-	return &BoardRuntime{plugins: plugins, sources: sources, dims: dims, alerts: alerts}
+	return &BoardRuntime{ctx: udbctx.Background(), initializations: &BoardInitializations{}, plugins: plugins, sources: sources, catalog: maps.Clone(catalog), dims: dims, alerts: alerts}
+}
+
+// SetConfiguredSources records whether an instance's type could not be learned.
+func (r *BoardRuntime) SetConfiguredSources(configured config.DatasourcesConfig) {
+	r.unknownSources = false
+	for _, row := range configured {
+		if _, exists := r.catalog[row.Id]; !exists {
+			r.unknownSources = true
+		}
+	}
 }
 
 // KeepStarted updates the catalog before the runtime is handed to the editor.
 func (r *BoardRuntime) KeepStarted(sources map[string]types.Datasource) {
 	r.sources = sources
 	maps.DeleteFunc(r.alerts, func(id string, _ []string) bool { return sources[id] == nil })
+}
+
+// AddReadySource makes a recovered source available to future candidates.
+// The caller serializes this with candidate preparation.
+func (r *BoardRuntime) AddReadySource(id string, source types.Datasource) {
+	if r.sources == nil {
+		r.sources = make(map[string]types.Datasource)
+	}
+	if r.catalog == nil {
+		r.catalog = make(map[string]DatasourceDescriptor)
+	}
+	r.sources[id] = source
+	r.catalog[id] = DescribeDatasource(source)
+	if provider, ok := source.(types.AlertDatasource); ok {
+		r.alerts[id] = slices.Clone(provider.AlertTypes())
+	}
 }
 
 // BoardSnapshot keeps configured rows even if startup could not initialize them.
@@ -98,8 +149,70 @@ func (s BoardSnapshot) AlertBoards() []AlertBoardEntry {
 	return entries
 }
 
+// Recover prepares independently recoverable rows for one newly ready source.
+// A failure of one board does not prevent other boards from being restored.
+func (r *BoardRuntime) Recover(previous BoardSnapshot, sourceID string) BoardSnapshot {
+	next := BoardSnapshot{regular: slices.Clone(previous.regular), alerts: slices.Clone(previous.alerts)}
+	descriptor, known := r.catalog[sourceID]
+	if !known || descriptor.Type == "" || r.sources[sourceID] == nil {
+		return next
+	}
+	for i, entry := range next.regular {
+		if entry.Board != nil || (entry.Config.Datasource != "" && entry.Config.Datasource != sourceID) {
+			continue
+		}
+		plugin, ok := r.plugins.ById[entry.Config.Plugin].(library.UdbBoardPlugin)
+		if !ok {
+			continue
+		}
+		factory := plugin.GetBoardMap()[entry.Config.BoardId]
+		if factory == nil {
+			continue
+		}
+		board := factory()
+		if nilInstance(board) || !hasBoardRenderer(board) || board.GetDatasourceType() != descriptor.Type {
+			continue
+		}
+		source, err := r.resolveBoardDatasource(entry.Config.Datasource, descriptor.Type)
+		var plan frames.Plan
+		if err == nil {
+			plan, err = frames.Choose(BoardSizing(board), r.dims, r.scaling)
+		}
+		if err == nil {
+			err = r.initializations.Run(r.ctx, board, func() error { return board.Init(r.ctx, entry.Config.Config, source, plan.Native) })
+		}
+		if err != nil {
+			slog.Error("recovered board unavailable", "board", entry.Config.BoardId)
+			continue
+		}
+		next.regular[i] = BoardEntry{Instance: &BoardInstance{datasourceType: descriptor.Type}, Board: board, Name: board.GetName(), Config: entry.Config, Datasource: source, Transform: plan}
+	}
+	catalogs := maps.Clone(r.alerts)
+	for i, entry := range next.alerts {
+		if entry.Board != nil || entry.Config.Datasource != sourceID {
+			continue
+		}
+		recovered, err := resolveAlertBoard(r.ctx, r.initializations, r.plugins, entry.Config, r.sources, catalogs, r.dims, r.scaling, nil, "", frames.Plan{})
+		if err != nil {
+			slog.Error("recovered alert board unavailable", "board", entry.Config.BoardID, "err", err)
+			continue
+		}
+		next.alerts[i] = recovered
+	}
+	return next
+}
+
 func (r *BoardRuntime) Prepare(previous BoardSnapshot, cfg *config.RootConfig) (BoardSnapshot, error) {
+	return r.PrepareContext(r.ctx, previous, cfg)
+}
+
+func (r *BoardRuntime) PrepareContext(ctx udbctx.Context, previous BoardSnapshot, cfg *config.RootConfig) (result BoardSnapshot, resultErr error) {
 	next := NewBoardSnapshot(cfg, nil, nil)
+	defer func() {
+		if resultErr != nil {
+			r.Discard(previous, next)
+		}
+	}()
 	regular := matchRows(cfg.Boards, previous.regular, func(row config.BoardConfig, entry BoardEntry) bool {
 		return sameBoardConfig(row, entry.Config)
 	})
@@ -134,7 +247,7 @@ func (r *BoardRuntime) Prepare(previous BoardSnapshot, cfg *config.RootConfig) (
 		if row.ID != strings.TrimSpace(row.ID) || (row.ID != "" && ids[row.ID] > 1) {
 			return BoardSnapshot{}, fmt.Errorf("boards[%d]: id %q must be unique and have no surrounding whitespace", i, row.ID)
 		}
-		entry, err := r.prepareBoard(row, previous.regular, regular.used, timing[i])
+		entry, err := r.prepareBoard(ctx, row, previous.regular, regular.used, timing[i])
 		if err != nil {
 			return BoardSnapshot{}, fmt.Errorf("boards[%d] (%s/%s): %w", i, row.Plugin, row.BoardId, err)
 		}
@@ -151,14 +264,15 @@ func (r *BoardRuntime) Prepare(previous BoardSnapshot, cfg *config.RootConfig) (
 		var reused types.AlertBoard
 		var eventType string
 		var binding *AlertBinding
+		var transform frames.Plan
 		for j, entry := range previous.alerts {
 			if !alerts.used[j] && entry.Board != nil && sameAlertInstance(row, entry.Config) {
 				alerts.used[j] = true
-				reused, eventType, binding = entry.Board, entry.EventType, entry.Binding
+				reused, eventType, binding, transform = entry.Board, entry.EventType, entry.Binding, entry.Transform
 				break
 			}
 		}
-		entry, err := resolveAlertBoard(r.plugins, row, r.sources, catalogs, r.dims, reused, eventType)
+		entry, err := resolveAlertBoard(ctx, r.initializations, r.plugins, row, r.sources, catalogs, r.dims, r.scaling, reused, eventType, transform)
 		if err != nil {
 			return BoardSnapshot{}, fmt.Errorf("alert_boards[%d] (%s/%s): %w", i, row.Plugin, row.BoardID, err)
 		}
@@ -191,9 +305,9 @@ func matchRows[C, E any](rows []C, entries []E, equal func(C, E) bool) rowMatche
 	return result
 }
 
-func (r *BoardRuntime) prepareBoard(row config.BoardConfig, previous []BoardEntry, used []bool, reuse int) (BoardEntry, error) {
+func (r *BoardRuntime) prepareBoard(ctx udbctx.Context, row config.BoardConfig, previous []BoardEntry, used []bool, reuse int) (BoardEntry, error) {
 	entry := BoardEntry{Config: row}
-	if row.DurationSeconds < 0 || int64(row.DurationSeconds) > math.MaxInt64/int64(time.Second) {
+	if duration := row.EffectiveDurationSeconds(); duration < 0 || int64(duration) > math.MaxInt64/int64(time.Second) {
 		return entry, fmt.Errorf("durationSeconds is outside the supported range")
 	}
 	plugin, ok := r.plugins.ById[row.Plugin].(library.UdbBoardPlugin)
@@ -216,59 +330,76 @@ func (r *BoardRuntime) prepareBoard(row config.BoardConfig, previous []BoardEntr
 	if reuse >= 0 {
 		old := previous[reuse]
 		if old.Instance != nil {
-			if _, err := resolveBoardDatasource(row.Datasource, old.Instance.datasourceType, r.sources); err != nil {
+			if _, err := r.resolveBoardDatasource(row.Datasource, old.Instance.datasourceType); err != nil {
 				return entry, err
 			}
 		}
-		entry.Instance, entry.Board, entry.Name, entry.Datasource = old.Instance, old.Board, old.Name, old.Datasource
+		entry.Instance, entry.Board, entry.Name, entry.Datasource, entry.Transform = old.Instance, old.Board, old.Name, old.Datasource, old.Transform
 		return entry, nil
 	}
 	entry.Board = factory()
-	if entry.Board == nil {
+	if nilInstance(entry.Board) {
 		return entry, fmt.Errorf("factory returned no board")
 	}
+	if !hasBoardRenderer(entry.Board) {
+		return entry, fmt.Errorf("board does not implement a rendering interface")
+	}
 	entry.Instance = &BoardInstance{datasourceType: entry.Board.GetDatasourceType()}
-	source, err := resolveBoardDatasource(row.Datasource, entry.Instance.datasourceType, r.sources)
+	source, err := r.resolveBoardDatasource(row.Datasource, entry.Instance.datasourceType)
 	if err != nil {
 		return entry, err
 	}
 	entry.Datasource = source
-	if err := entry.Board.Init(row.Config, source, r.dims); err != nil {
-		return entry, fmt.Errorf("initialize board: %w", err)
+	plan, err := frames.Choose(BoardSizing(entry.Board), r.dims, r.scaling)
+	if err != nil {
+		return entry, fmt.Errorf("board sizing: %w", err)
+	}
+	entry.Transform = plan
+	if err := r.initializations.Run(ctx, entry.Board, func() error { return entry.Board.Init(ctx, row.Config, source, plan.Native) }); err != nil {
+		return entry, fmt.Errorf("board initialization failed; check the plugin configuration")
 	}
 	entry.Name = entry.Board.GetName()
 	return entry, nil
 }
 
-func resolveBoardDatasource(id, required string, sources map[string]types.Datasource) (types.Datasource, error) {
+func (r *BoardRuntime) resolveBoardDatasource(id, required string) (types.Datasource, error) {
 	if id != "" {
-		source := sources[id]
-		if source == nil {
+		descriptor, exists := r.catalog[id]
+		if !exists {
 			return nil, fmt.Errorf("datasource %q is unavailable", id)
 		}
-		if required == "" || source.GetType() != required {
+		if required == "" || descriptor.Type != required {
 			return nil, fmt.Errorf("datasource %q is incompatible with this board", id)
 		}
-		return source, nil
+		if r.sources[id] == nil {
+			return nil, fmt.Errorf("datasource %q is unavailable", id)
+		}
+		return r.sources[id], nil
 	}
 	if required == "" {
 		return nil, nil
 	}
 
-	var matched types.Datasource
-	for _, source := range sources {
-		if source.GetType() != required {
+	if r.unknownSources {
+		return nil, fmt.Errorf("select a datasource explicitly because a configured source has an unknown type")
+	}
+	var matchedID string
+	for id, descriptor := range r.catalog {
+		if descriptor.Type != required {
 			continue
 		}
-		if matched != nil {
+		if matchedID != "" {
 			return nil, fmt.Errorf("select a datasource explicitly because multiple sources have type %q", required)
 		}
-		matched = source
+		matchedID = id
 	}
-	if matched == nil {
-		return nil, fmt.Errorf("no running datasource has type %q", required)
+	if matchedID == "" {
+		return nil, fmt.Errorf("no configured datasource has type %q", required)
 	}
-	return matched, nil
+	if r.sources[matchedID] == nil {
+		return nil, fmt.Errorf("datasource %q is unavailable", matchedID)
+	}
+	return r.sources[matchedID], nil
 }
 
 func sameBoardInstance(a, b config.BoardConfig) bool {
@@ -276,7 +407,7 @@ func sameBoardInstance(a, b config.BoardConfig) bool {
 }
 
 func sameBoardConfig(a, b config.BoardConfig) bool {
-	return a.ID == b.ID && a.DurationSeconds == b.DurationSeconds && sameBoardInstance(a, b)
+	return a.ID == b.ID && equalIntPointer(a.DurationSeconds, b.DurationSeconds) && sameBoardInstance(a, b)
 }
 
 func sameAlertInstance(a, b config.AlertBoardConfig) bool {
@@ -319,4 +450,38 @@ func RunningAlertBoards(entries []AlertBoardEntry, sources map[string]types.Data
 	return slices.DeleteFunc(entries, func(entry AlertBoardEntry) bool {
 		return sources[entry.Config.Datasource] == nil
 	})
+}
+
+// Discard closes successfully initialized instances unique to an unsubmitted candidate.
+func (r *BoardRuntime) Discard(previous, candidate BoardSnapshot) {
+	regular := make(map[*BoardInstance]bool)
+	alerts := make(map[*AlertBinding]bool)
+	for _, entry := range previous.regular {
+		if entry.Instance != nil {
+			regular[entry.Instance] = true
+		}
+	}
+	for _, entry := range previous.alerts {
+		if entry.Binding != nil {
+			alerts[entry.Binding] = true
+		}
+	}
+	var closers []types.BoardCloser
+	for _, entry := range candidate.regular {
+		if entry.Instance != nil && !regular[entry.Instance] {
+			regular[entry.Instance] = true
+			if c, ok := entry.Board.(types.BoardCloser); ok {
+				closers = append(closers, c)
+			}
+		}
+	}
+	for _, entry := range candidate.alerts {
+		if entry.Binding != nil && !alerts[entry.Binding] {
+			alerts[entry.Binding] = true
+			if c, ok := entry.Board.(types.BoardCloser); ok {
+				closers = append(closers, c)
+			}
+		}
+	}
+	r.initializations.Close(closers)
 }

@@ -1,32 +1,37 @@
 package management
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"log/slog"
 	"mime"
 	"net"
 	"net/http"
 	"net/netip"
-	"strconv"
 	"strings"
 	"time"
 
 	"github.com/benwiebe/udb-core/internal/config"
+	"github.com/benwiebe/udb-core/internal/plugins"
 	"github.com/benwiebe/udb-core/internal/scheduler"
 )
 
 const (
-	defaultListen               = ":8081"
 	unscheduledOverrideDuration = time.Hour
 )
 
 // Start opens a listener for the UI and its API. An empty listen value uses all interfaces.
-func Start(ctx context.Context, listen string, power *scheduler.PowerController, playback *scheduler.PlaybackController, editor func() *config.ScheduleEditor) (func(), error) {
-	address, err := listenAddress(listen)
+func Start(ctx context.Context, settings config.ManagementConfig, power *scheduler.PowerController, playback *scheduler.PlaybackController, editor func() *config.ScheduleEditor, runtime ...func() plugins.RuntimeSnapshot) (func(), error) {
+	handler, err := configuredHandler(power, playback, editor, settings, runtime...)
+	if err != nil {
+		return nil, err
+	}
+	address, err := listenAddress(settings.Listen)
 	if err != nil {
 		return nil, err
 	}
@@ -36,7 +41,7 @@ func Start(ctx context.Context, listen string, power *scheduler.PowerController,
 		return nil, err
 	}
 	server := &http.Server{
-		Handler: newHandler(power, playback, editor), ReadTimeout: 5 * time.Second,
+		Handler: handler, ReadTimeout: 5 * time.Second,
 		WriteTimeout: 10 * time.Second, IdleTimeout: 60 * time.Second,
 	}
 	go func() {
@@ -55,20 +60,7 @@ func Start(ctx context.Context, listen string, power *scheduler.PowerController,
 }
 
 func listenAddress(listen string) (string, error) {
-	if listen == "" {
-		return defaultListen, nil
-	}
-	host, port, err := net.SplitHostPort(listen)
-	number, portErr := strconv.ParseUint(port, 10, 16)
-	if err == nil && portErr == nil && number != 0 {
-		if host == "" {
-			return listen, nil
-		}
-		if ip, err := netip.ParseAddr(host); err == nil && (ip.IsUnspecified() || ip.IsLoopback() || ip.IsGlobalUnicast()) {
-			return listen, nil
-		}
-	}
-	return "", fmt.Errorf("management.listen must be :port or IP:port, got %q", listen)
+	return (config.ManagementConfig{Listen: listen}).ListenAddress()
 }
 
 // localHost is the IP and port reached by the TCP connection. A wildcard bind
@@ -96,13 +88,38 @@ type powerStatus struct {
 	NextTransition   time.Time `json:"nextTransition,omitzero"`
 }
 
+type allowedOriginKey struct{}
+
 func newHandler(power *scheduler.PowerController, playback *scheduler.PlaybackController, editor func() *config.ScheduleEditor) http.Handler {
+	handler, _ := configuredHandler(power, playback, editor, config.ManagementConfig{})
+	return handler
+}
+
+func configuredHandler(power *scheduler.PowerController, playback *scheduler.PlaybackController, editor func() *config.ScheduleEditor, settings config.ManagementConfig, runtime ...func() plugins.RuntimeSnapshot) (http.Handler, error) {
+	if err := settings.Validate(); err != nil {
+		return nil, err
+	}
+	origins := make(map[string]config.ManagementOrigin)
+	for _, raw := range settings.AllowedOrigins {
+		origin, _ := config.ParseManagementOrigin(raw)
+		origins[origin.Origin] = origin
+	}
+	var usernameHash, passwordHash [32]byte
+	if settings.BasicAuth != nil {
+		usernameHash = sha256.Sum256([]byte(settings.BasicAuth.Username))
+		passwordHash = sha256.Sum256([]byte(settings.BasicAuth.Password))
+	}
 	mux := http.NewServeMux()
 	writeStatus := func(w http.ResponseWriter, _ *http.Request) {
 		view := struct {
 			powerStatus
 			Playback *scheduler.PlaybackStatus `json:"playback,omitempty"`
+			Runtime  *plugins.RuntimeSnapshot  `json:"runtime,omitempty"`
 		}{powerStatus: powerStatus(power.Status())}
+		if len(runtime) > 0 && runtime[0] != nil {
+			current := runtime[0]()
+			view.Runtime = &current
+		}
 		if playback != nil {
 			current := playback.Status()
 			view.Playback = &current
@@ -163,18 +180,41 @@ func newHandler(power *scheduler.PowerController, playback *scheduler.PlaybackCo
 	mux.Handle("GET /api/", http.NotFoundHandler())
 	mux.Handle("GET /", webUI())
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if host := localHost(r); host == "" || r.Host != host {
-			writeError(w, http.StatusMisdirectedRequest, "Open this page using the device's IP address and management port.")
+		direct := localHost(r) != "" && r.Host == localHost(r)
+		allowedHost, allowedOrigin := direct, direct && r.Header.Get("Origin") == "http://"+r.Host
+		incoming, incomingErr := config.ParseManagementOrigin(r.Header.Get("Origin"))
+		for _, origin := range origins {
+			hostOrigin, err := config.ParseManagementOrigin(origin.Scheme + "://" + r.Host)
+			if err == nil && hostOrigin.Origin == origin.Origin {
+				allowedHost = true
+				if incomingErr == nil && incoming.Origin == origin.Origin {
+					allowedOrigin = true
+				}
+			}
+		}
+		if !allowedHost {
+			writeError(w, http.StatusMisdirectedRequest, "Open this page using the device IP address or a configured management origin.")
 			return
 		}
+		if settings.BasicAuth != nil {
+			username, password, ok := r.BasicAuth()
+			u, p := sha256.Sum256([]byte(username)), sha256.Sum256([]byte(password))
+			valid := subtle.ConstantTimeCompare(u[:], usernameHash[:]) & subtle.ConstantTimeCompare(p[:], passwordHash[:])
+			if !ok || valid != 1 {
+				w.Header().Set("WWW-Authenticate", `Basic realm="UDB", charset="UTF-8"`)
+				writeError(w, http.StatusUnauthorized, "Authentication required.")
+				return
+			}
+		}
+		r = r.WithContext(context.WithValue(r.Context(), allowedOriginKey{}, allowedOrigin))
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Content-Security-Policy", "default-src 'self'; frame-ancestors 'none'; base-uri 'none'")
 		mux.ServeHTTP(w, r)
-	})
+	}), nil
 }
 
 func readMutation(w http.ResponseWriter, r *http.Request, limit int64, body any) bool {
-	if r.Header.Get("Origin") != "http://"+r.Host {
+	if allowed, _ := r.Context().Value(allowedOriginKey{}).(bool); !allowed {
 		writeError(w, http.StatusForbidden, "This action must come from the UDB page.")
 		return false
 	}
@@ -183,7 +223,12 @@ func readMutation(w http.ResponseWriter, r *http.Request, limit int64, body any)
 		writeError(w, http.StatusUnsupportedMediaType, "Send the request as JSON.")
 		return false
 	}
-	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, limit))
+	data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, limit))
+	if err != nil || config.ValidateJSONKeys(data, body) != nil {
+		writeError(w, http.StatusBadRequest, "Invalid JSON request.")
+		return false
+	}
+	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(body); err != nil || !errors.Is(dec.Decode(new(any)), io.EOF) {
 		writeError(w, http.StatusBadRequest, "Invalid JSON request.")

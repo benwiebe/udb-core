@@ -42,7 +42,7 @@ func (r *BoardRuntime) Catalog(startup BoardSnapshot) config.BoardCatalog {
 				if factory == nil {
 					continue
 				}
-				if board := factory(); board != nil {
+				if board := factory(); !nilInstance(board) && hasBoardRenderer(board) {
 					catalog.BoardTypes = append(catalog.BoardTypes, config.BoardTypeOption{
 						Plugin: id, BoardID: boardID, Name: names[factoryKey{id, boardID}], DatasourceType: board.GetDatasourceType(),
 					})

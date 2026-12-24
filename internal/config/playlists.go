@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"os"
 	"reflect"
-	"strings"
 )
 
 var (
@@ -31,8 +30,13 @@ type PlaylistEdit struct {
 	Conditional bool                 `json:"conditional,omitempty"`
 	ID          string               `json:"id"`
 	Priority    int                  `json:"priority"`
-	Windows     []WeeklyWindowConfig `json:"windows"`
+	Windows     []PlaylistWindowEdit `json:"windows"`
 	Boards      []PlaylistBoardEdit  `json:"boards"`
+}
+
+type PlaylistWindowEdit struct {
+	Source *int `json:"source,omitempty"`
+	WeeklyWindowConfig
 }
 
 type PlaylistBoardEdit struct {
@@ -81,10 +85,10 @@ func (editor *ScheduleEditor) SavePlaylists(ctx context.Context, expected string
 	if err != nil {
 		return empty, "", fmt.Errorf("%w: %v", ErrPlaylistInvalid, err)
 	}
-	if reflect.DeepEqual(current.Scheduling, next) {
+	if reflect.DeepEqual(current.Scheduling, next) && playlistSourcesUnchanged(edit) {
 		return editor.playlistView(current, fields, revision), expected, nil
 	}
-	data, err = updatePlaylistDocument(data, next)
+	data, err = updatePlaylistDocument(data, next, edit)
 	if err != nil {
 		return empty, "", err
 	}
@@ -107,7 +111,10 @@ func (editor *ScheduleEditor) playlistView(cfg *RootConfig, fields map[string]an
 	for i, playlist := range cfg.Scheduling.Playlists {
 		entry := PlaylistEdit{
 			Source: &i, ID: playlist.ID, Priority: playlist.Priority, Conditional: playlist.When != nil,
-			Windows: playlist.Windows, Boards: make([]PlaylistBoardEdit, 0, len(playlist.Boards)),
+			Windows: make([]PlaylistWindowEdit, 0, len(playlist.Windows)), Boards: make([]PlaylistBoardEdit, 0, len(playlist.Boards)),
+		}
+		for j, window := range playlist.Windows {
+			entry.Windows = append(entry.Windows, PlaylistWindowEdit{Source: &j, WeeklyWindowConfig: window})
 		}
 		for j, board := range playlist.Boards {
 			entry.Boards = append(entry.Boards, PlaylistBoardEdit{Source: &j, Board: board.Board, DurationSeconds: board.DurationSeconds, Conditional: board.When != nil})
@@ -130,7 +137,14 @@ func mergePlaylists(current SchedulingConfig, edit PlaylistSettings) (Scheduling
 			}
 			original = current.Playlists[*index]
 		}
-		playlist := PlaylistConfig{ID: entry.ID, Priority: entry.Priority, Windows: entry.Windows, When: original.When}
+		playlist := PlaylistConfig{ID: entry.ID, Priority: entry.Priority, When: original.When}
+		usedWindows := make(map[int]bool)
+		for _, window := range entry.Windows {
+			if window.Source != nil && !claimSource(*window.Source, len(original.Windows), usedWindows) {
+				return SchedulingConfig{}, fmt.Errorf("playlist %q has an invalid or duplicate original window", entry.ID)
+			}
+			playlist.Windows = append(playlist.Windows, window.WeeklyWindowConfig)
+		}
 		usedBoards := make(map[int]bool)
 		for _, board := range entry.Boards {
 			ref := PlaylistBoardConfig{Board: board.Board, DurationSeconds: board.DurationSeconds}
@@ -147,6 +161,25 @@ func mergePlaylists(current SchedulingConfig, edit PlaylistSettings) (Scheduling
 	return next, nil
 }
 
+func playlistSourcesUnchanged(edit PlaylistSettings) bool {
+	for i, playlist := range edit.Playlists {
+		if playlist.Source == nil || *playlist.Source != i {
+			return false
+		}
+		for j, visit := range playlist.Boards {
+			if visit.Source == nil || *visit.Source != j {
+				return false
+			}
+		}
+		for j, window := range playlist.Windows {
+			if window.Source == nil || *window.Source != j {
+				return false
+			}
+		}
+	}
+	return true
+}
+
 func claimSource(index, count int, used map[int]bool) bool {
 	if index < 0 || index >= count || used[index] {
 		return false
@@ -155,9 +188,11 @@ func claimSource(index, count int, used map[int]bool) bool {
 	return true
 }
 
-func updatePlaylistDocument(data []byte, next SchedulingConfig) ([]byte, error) {
+func updatePlaylistDocument(data []byte, next SchedulingConfig, edit PlaylistSettings) ([]byte, error) {
 	var root map[string]json.RawMessage
-	var sections struct{ Scheduling map[string]json.RawMessage }
+	var sections struct {
+		Scheduling map[string]json.RawMessage `json:"scheduling"`
+	}
 	if err := json.Unmarshal(data, &root); err != nil {
 		return nil, err
 	}
@@ -167,32 +202,80 @@ func updatePlaylistDocument(data []byte, next SchedulingConfig) ([]byte, error) 
 	if sections.Scheduling == nil {
 		sections.Scheduling = make(map[string]json.RawMessage)
 	}
-	for key := range sections.Scheduling {
-		if strings.EqualFold(key, "playlists") || strings.EqualFold(key, "default_playlist") {
-			delete(sections.Scheduling, key)
-		}
+	var old struct {
+		Playlists []json.RawMessage `json:"playlists"`
 	}
-	if len(next.Playlists) > 0 {
-		value, err := json.Marshal(next.Playlists)
+	encodedScheduling, err := json.Marshal(sections.Scheduling)
+	if err != nil {
+		return nil, err
+	}
+	if err := json.Unmarshal(encodedScheduling, &old); err != nil {
+		return nil, err
+	}
+	playlists := make([]map[string]json.RawMessage, 0, len(edit.Playlists))
+	for i, row := range edit.Playlists {
+		var raw map[string]json.RawMessage
+		var original struct {
+			Boards  []json.RawMessage `json:"boards"`
+			Windows []json.RawMessage `json:"windows"`
+		}
+		if row.Source != nil {
+			if err := json.Unmarshal(old.Playlists[*row.Source], &raw); err != nil {
+				return nil, err
+			}
+			if err := json.Unmarshal(old.Playlists[*row.Source], &original); err != nil {
+				return nil, err
+			}
+		}
+		if raw == nil {
+			raw = make(map[string]json.RawMessage)
+		}
+		value, err := json.Marshal(next.Playlists[i])
 		if err != nil {
 			return nil, err
 		}
-		sections.Scheduling["playlists"] = value
+		var known map[string]json.RawMessage
+		if err := json.Unmarshal(value, &known); err != nil {
+			return nil, err
+		}
+		setConfigField(raw, "id", known["id"])
+		setConfigField(raw, "priority", known["priority"])
+		boards, err := writeBoardRows(original.Boards, row.Boards, []string{"board", "durationSeconds"}, func(b PlaylistBoardEdit) (*int, any) {
+			return b.Source, PlaylistBoardConfig{Board: b.Board, DurationSeconds: b.DurationSeconds}
+		})
+		if err != nil {
+			return nil, err
+		}
+		if boards == nil {
+			boards = json.RawMessage("[]")
+		}
+		setConfigField(raw, "boards", boards)
+		windows, err := writeBoardRows(original.Windows, row.Windows, []string{"days", "start", "end"}, func(w PlaylistWindowEdit) (*int, any) { return w.Source, w.WeeklyWindowConfig })
+		if err != nil {
+			return nil, err
+		}
+		setConfigField(raw, "windows", windows)
+		playlists = append(playlists, raw)
 	}
+	var rawPlaylists json.RawMessage
+	if len(playlists) > 0 {
+		value, err := json.Marshal(playlists)
+		if err != nil {
+			return nil, err
+		}
+		rawPlaylists = value
+	}
+	setConfigField(sections.Scheduling, "playlists", rawPlaylists)
+	var defaultPlaylist json.RawMessage
 	if next.DefaultPlaylist != "" {
-		value, _ := json.Marshal(next.DefaultPlaylist)
-		sections.Scheduling["default_playlist"] = value
+		defaultPlaylist, _ = json.Marshal(next.DefaultPlaylist)
 	}
+	setConfigField(sections.Scheduling, "default_playlist", defaultPlaylist)
 	value, err := json.Marshal(sections.Scheduling)
 	if err != nil {
 		return nil, err
 	}
-	for key := range root {
-		if strings.EqualFold(key, "scheduling") {
-			delete(root, key)
-		}
-	}
-	root["scheduling"] = value
+	setConfigField(root, "scheduling", value)
 	out, err := json.MarshalIndent(root, "", "  ")
 	return append(out, '\n'), err
 }

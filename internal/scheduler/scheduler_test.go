@@ -1,5 +1,7 @@
 package scheduler
 
+import udbctx "context"
+
 import (
 	"context"
 	"encoding/json"
@@ -48,28 +50,43 @@ type fakeStaticBoard struct{}
 func (b *fakeStaticBoard) GetId() string                                   { return "s" }
 func (b *fakeStaticBoard) GetName() string                                 { return "Static" }
 func (b *fakeStaticBoard) GetSupportedDimensions() []types.BoardDimensions { return nil }
-func (b *fakeStaticBoard) GetType() types.BoardType                        { return types.BoardTypeStatic }
 func (b *fakeStaticBoard) GetDatasourceType() string                       { return "" }
-func (b *fakeStaticBoard) Init(_ json.RawMessage, _ types.Datasource, _ types.BoardDimensions) error {
+func (b *fakeStaticBoard) Init(_ udbctx.Context, _ json.RawMessage, _ types.Datasource, _ types.BoardDimensions) error {
 	return nil
 }
-func (b *fakeStaticBoard) Render() image.Image { return blankImg }
+func (b *fakeStaticBoard) Render(udbctx.Context) (image.Image, error) { return blankImg, nil }
 
-// ── fake animated board ───────────────────────────────────────────────────────
+// ── fake frame sequence board ─────────────────────────────────────────────────
 
-type fakeAnimatedBoard struct {
+type fakeSequenceBoard struct {
 	frames types.Animation
 }
 
-func (b *fakeAnimatedBoard) GetId() string                                   { return "a" }
-func (b *fakeAnimatedBoard) GetName() string                                 { return "Animated" }
-func (b *fakeAnimatedBoard) GetSupportedDimensions() []types.BoardDimensions { return nil }
-func (b *fakeAnimatedBoard) GetType() types.BoardType                        { return types.BoardTypeAnimated }
-func (b *fakeAnimatedBoard) GetDatasourceType() string                       { return "" }
-func (b *fakeAnimatedBoard) Init(_ json.RawMessage, _ types.Datasource, _ types.BoardDimensions) error {
+func (b *fakeSequenceBoard) GetId() string                                   { return "a" }
+func (b *fakeSequenceBoard) GetName() string                                 { return "Animated" }
+func (b *fakeSequenceBoard) GetSupportedDimensions() []types.BoardDimensions { return nil }
+func (b *fakeSequenceBoard) GetDatasourceType() string                       { return "" }
+func (b *fakeSequenceBoard) Init(_ udbctx.Context, _ json.RawMessage, _ types.Datasource, _ types.BoardDimensions) error {
 	return nil
 }
-func (b *fakeAnimatedBoard) Render() types.Animation { return b.frames }
+func (b *fakeSequenceBoard) Render(_ udbctx.Context, ctx types.RenderContext) (types.AnimationFrame, error) {
+	var duration time.Duration
+	for _, frame := range b.frames {
+		duration += frame.Duration
+	}
+	if duration <= 0 {
+		return types.AnimationFrame{}, nil
+	}
+	elapsed := ctx.Elapsed % duration
+	for _, frame := range b.frames {
+		if elapsed < frame.Duration {
+			frame.Duration -= elapsed
+			return frame, nil
+		}
+		elapsed -= frame.Duration
+	}
+	return types.AnimationFrame{}, nil
+}
 
 // ── fake dynamic board ────────────────────────────────────────────────────────
 
@@ -84,22 +101,23 @@ type fakeDynamicBoard struct {
 func (b *fakeDynamicBoard) GetId() string                                   { return "d" }
 func (b *fakeDynamicBoard) GetName() string                                 { return "Dynamic" }
 func (b *fakeDynamicBoard) GetSupportedDimensions() []types.BoardDimensions { return nil }
-func (b *fakeDynamicBoard) GetType() types.BoardType                        { return types.BoardTypeDynamic }
 func (b *fakeDynamicBoard) GetDatasourceType() string                       { return "" }
-func (b *fakeDynamicBoard) Init(_ json.RawMessage, _ types.Datasource, _ types.BoardDimensions) error {
+func (b *fakeDynamicBoard) Init(_ udbctx.Context, _ json.RawMessage, _ types.Datasource, _ types.BoardDimensions) error {
 	return nil
 }
-func (b *fakeDynamicBoard) Render(ctx types.RenderContext) types.AnimationFrame {
+func (b *fakeDynamicBoard) Render(_ udbctx.Context, ctx types.RenderContext) (types.AnimationFrame, error) {
 	b.renderCount++
 	b.contexts = append(b.contexts, ctx)
 	d := b.frameDuration
 	if b.frameFor != nil {
 		d = b.frameFor(ctx)
 	}
-	return types.AnimationFrame{Img: blankImg, Duration: d}
+	return types.AnimationFrame{Img: blankImg, Duration: d}, nil
 }
 
 // ── fake datasource ───────────────────────────────────────────────────────────
+
+var fixtureReady = func() <-chan struct{} { ch := make(chan struct{}); close(ch); return ch }()
 
 type fakeDatasource struct {
 	changed chan struct{}
@@ -109,27 +127,29 @@ func newFakeDatasource() *fakeDatasource {
 	return &fakeDatasource{changed: make(chan struct{}, 1)}
 }
 
-func (d *fakeDatasource) GetId() string                 { return "ds" }
-func (d *fakeDatasource) GetName() string               { return "DS" }
-func (d *fakeDatasource) GetType() string               { return "" }
-func (d *fakeDatasource) Init(_ json.RawMessage) error  { return nil }
-func (d *fakeDatasource) GetData() any                  { return nil }
-func (d *fakeDatasource) Start(_ context.Context) error { return nil }
-func (d *fakeDatasource) DataChanged() <-chan struct{}  { return d.changed }
+func (d *fakeDatasource) GetId() string                                   { return "ds" }
+func (d *fakeDatasource) GetName() string                                 { return "DS" }
+func (d *fakeDatasource) GetType() string                                 { return "" }
+func (d *fakeDatasource) Init(_ context.Context, _ json.RawMessage) error { return nil }
+func (d *fakeDatasource) Ready() <-chan struct{}                          { return fixtureReady }
+func (d *fakeDatasource) Stop() error                                     { return nil }
+func (d *fakeDatasource) GetData() any                                    { return nil }
+func (d *fakeDatasource) Start(_ context.Context) error                   { return nil }
+func (d *fakeDatasource) DataChanged() <-chan struct{}                    { return d.changed }
 
 // ── helpers ───────────────────────────────────────────────────────────────────
 
 func makeEntry(board types.Board, durationSeconds int) plugins.BoardEntry {
 	return plugins.BoardEntry{
 		Board:  board,
-		Config: config.BoardConfig{DurationSeconds: durationSeconds},
+		Config: config.BoardConfig{DurationSeconds: &durationSeconds},
 	}
 }
 
 func makeEntryWithDS(board types.Board, durationSeconds int, ds types.Datasource) plugins.BoardEntry {
 	return plugins.BoardEntry{
 		Board:      board,
-		Config:     config.BoardConfig{DurationSeconds: durationSeconds},
+		Config:     config.BoardConfig{DurationSeconds: &durationSeconds},
 		Datasource: ds,
 	}
 }
@@ -143,7 +163,17 @@ func runBoard(ctx context.Context, d display.Display, entry plugins.BoardEntry) 
 
 func TestStaticBoard_RendersOnce_NoDuration(t *testing.T) {
 	d := &fakeDisplay{}
-	runBoard(context.Background(), d, makeEntry(&fakeStaticBoard{}, 0))
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { runBoard(ctx, d, makeEntry(&fakeStaticBoard{}, 0)); close(done) }()
+	time.Sleep(20 * time.Millisecond)
+	select {
+	case <-done:
+		t.Fatal("indefinite visit ended")
+	default:
+	}
+	cancel()
+	<-done
 	if d.count() != 1 {
 		t.Fatalf("expected 1 render, got %d", d.count())
 	}
@@ -172,28 +202,33 @@ func TestStaticBoard_ContextCancels(t *testing.T) {
 	}
 }
 
-// ── animated board tests ──────────────────────────────────────────────────────
+// ── frame sequence board tests ────────────────────────────────────────────────
 
-func TestAnimatedBoard_RendersAllFrames_NoDuration(t *testing.T) {
-	d := &fakeDisplay{}
-	board := &fakeAnimatedBoard{
-		frames: types.Animation{
-			{Img: blankImg, Duration: 1 * time.Millisecond},
-			{Img: blankImg, Duration: 1 * time.Millisecond},
-			{Img: blankImg, Duration: 1 * time.Millisecond},
-		},
-	}
-	runBoard(context.Background(), d, makeEntry(board, 0))
-	if d.count() != 3 {
-		t.Fatalf("expected 3 renders (one per frame), got %d", d.count())
-	}
+func TestFrameSequenceRendersUntilCancelled(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		d := &fakeDisplay{}
+		board := &fakeSequenceBoard{frames: types.Animation{
+			{Img: blankImg, Duration: time.Millisecond},
+			{Img: blankImg, Duration: time.Millisecond},
+			{Img: blankImg, Duration: time.Millisecond},
+		}}
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan struct{})
+		go func() { defer close(done); runBoard(ctx, d, makeEntry(board, 0)) }()
+		time.Sleep(2500 * time.Microsecond)
+		cancel()
+		<-done
+		if d.count() != 3 {
+			t.Fatalf("expected three frame renders, got %d", d.count())
+		}
+	})
 }
 
-func TestAnimatedBoard_DeadlineCap(t *testing.T) {
+func TestFrameSequenceDeadlineCap(t *testing.T) {
 	// Frame duration (10s) >> board duration (1s). The deadline cap must
 	// clamp the sleep so the board exits near the 1s mark, not at 10s.
 	d := &fakeDisplay{}
-	board := &fakeAnimatedBoard{
+	board := &fakeSequenceBoard{
 		frames: types.Animation{
 			{Img: blankImg, Duration: 10 * time.Second},
 		},
@@ -348,11 +383,11 @@ func TestDynamicBoard_UnlimitedSlotHasZeroDuration(t *testing.T) {
 func TestRun_CyclesThroughAllBoards(t *testing.T) {
 	d := &fakeDisplay{}
 	boards := []plugins.BoardEntry{
-		makeEntry(&fakeStaticBoard{}, 0),
-		makeEntry(&fakeStaticBoard{}, 0),
+		makeEntry(&fakeStaticBoard{}, 1),
+		makeEntry(&fakeStaticBoard{}, 1),
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	ctx, cancel := context.WithTimeout(context.Background(), 2500*time.Millisecond)
 	defer cancel()
 
 	Run(ctx, d, boards, nil)

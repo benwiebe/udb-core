@@ -74,7 +74,7 @@ func TestPlaylistScheduleSelectsPriorityAndFallback(t *testing.T) {
 			active := schedule.at(at)
 			var durations []int
 			for _, entry := range active.boards {
-				durations = append(durations, entry.Config.DurationSeconds)
+				durations = append(durations, entry.Config.EffectiveDurationSeconds())
 			}
 			if active.id != tc.id || !slices.Equal(durations, tc.durations) {
 				t.Errorf("at %s got playlist %q with durations %v, want %q with %v", at, active.id, durations, tc.id, tc.durations)
@@ -388,4 +388,26 @@ func TestConditionalFallbackBlanksAndSharesFactsWithOverrides(t *testing.T) {
 			t.Errorf("unexpected playlist and override visits: %+v, %+v", normal.contexts, priority.contexts)
 		}
 	})
+}
+
+func TestStartupPlaylistSkipsUnavailableBoardsAndKeepsEntryConditionsAligned(t *testing.T) {
+	var cfg config.RootConfig
+	if err := json.Unmarshal([]byte(`{"boards":[{"id":"missing"},{"id":"ready"}],"datasources":[{"id":"feed"}],"scheduling":{"playlists":[{"id":"normal","boards":[{"board":"missing"},{"board":"ready","when":{"datasource":"feed","field":"away","equals":true}}]}]}}`), &cfg); err != nil {
+		t.Fatal(err)
+	}
+	feed := &factDatasource{}
+	sources := map[string]types.Datasource{"feed": feed}
+	board := plugins.BoardEntry{Board: &fakeStaticBoard{}, Config: cfg.Boards[1]}
+	compiler := NewRuntimeScheduleCompiler(cfg.Datasources, sources, sources)
+	plan, err := compiler.CompileRotation(cfg.Scheduling, cfg.Boards, []plugins.BoardEntry{board}, nil, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	playlist := plan.playlists.byID["normal"]
+	if len(playlist.boards) != 1 || playlist.boards[0].Config.ID != "ready" || len(playlist.entryConditions) != 1 || playlist.entryConditions[0] == nil {
+		t.Fatal("remaining playlist entry lost its condition")
+	}
+	if _, err := compiler.CompileRotation(cfg.Scheduling, cfg.Boards, []plugins.BoardEntry{board}, nil, true); err == nil {
+		t.Fatal("live edit accepted an unavailable referenced board")
+	}
 }

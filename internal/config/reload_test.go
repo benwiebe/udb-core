@@ -141,3 +141,32 @@ func TestWatchScheduleRecoversAndAppliesAtomicSaves(t *testing.T) {
 		t.Fatalf("board and alert edit was not forwarded together: %+v, %+v", got.boards, got.alerts)
 	}
 }
+
+func TestReconcileAcknowledgesLatestSubmittedSettings(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.json")
+	if err := os.WriteFile(path, []byte(`{"boards":[]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	loader := NewConfigLoaderWithPath(path)
+	if err := loader.Load(); err != nil {
+		t.Fatal(err)
+	}
+	editor := NewScheduleEditor(loader, BoardCatalog{}, nil, nil)
+	pending := liveSettings{scheduling: "pending edit"}
+	editor.submitted = pending
+	var acknowledge func()
+	err := editor.Reconcile(func() (PreparedConfig, error) {
+		return PreparedConfig{Boards: []PlaylistBoardOption{{ID: "recovered"}}, Submit: func(applied func()) { acknowledge = applied }}, nil
+	})
+	if err != nil || acknowledge == nil {
+		t.Fatalf("reconcile: %v", err)
+	}
+	if editor.applied.Load().settings.scheduling == pending.scheduling {
+		t.Fatal("recovery was marked applied before handoff")
+	}
+	acknowledge()
+	applied := editor.applied.Load()
+	if applied.settings.scheduling != pending.scheduling || len(applied.boards) != 1 || applied.boards[0].ID != "recovered" {
+		t.Fatalf("applied %+v", applied)
+	}
+}

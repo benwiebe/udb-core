@@ -2,11 +2,13 @@ package scheduler
 
 import (
 	"context"
+	"errors"
 	"image"
 	"log/slog"
 	"time"
 
 	"github.com/benwiebe/udb-core/internal/display"
+	"github.com/benwiebe/udb-core/internal/display/frames"
 	"github.com/benwiebe/udb-core/internal/plugins"
 	"github.com/benwiebe/udb-plugin-library/types"
 )
@@ -36,7 +38,14 @@ func (r *boardRotation) stopBrightnessTimer() {
 }
 
 func (r *boardRotation) run(ctx context.Context, boards []plugins.BoardEntry, playlists *PlaylistSchedule, overrides *BoardOverrideSchedule) {
-	if len(boards) == 0 || r.reload != nil || r.playback != nil || r.alerts != nil || overrides != nil || (playlists != nil && playlists.conditional) {
+	tracked := false
+	for _, entry := range boards {
+		if entry.Instance != nil {
+			tracked = true
+			break
+		}
+	}
+	if tracked || len(boards) == 0 || r.reload != nil || r.playback != nil || r.alerts != nil || overrides != nil || (playlists != nil && playlists.conditional) {
 		r.runWithConditions(ctx, boards, playlists, overrides)
 		return
 	}
@@ -153,106 +162,231 @@ func (r *boardRotation) runBoards(ctx context.Context, boards []plugins.BoardEnt
 	}
 }
 
-// runBoard dispatches to the correct render path based on board type and holds
-// for the configured duration before returning.
-func (r *boardRotation) runBoard(ctx context.Context, entry plugins.BoardEntry) {
-	r.renderBoardVisit(ctx, entry, time.Duration(entry.Config.DurationSeconds)*time.Second, false)
+var (
+	errInvalidFrame         = errors.New("invalid board frame")
+	errInvalidFrameDuration = errors.New("invalid frame duration")
+	errNoValidFrame         = errors.New("visit ended without a valid frame")
+)
+
+type visitOutcome uint8
+
+const (
+	visitInterrupted visitOutcome = iota
+	visitCompleted
+	visitFailed
+)
+
+func finishVisit(parent, visit context.Context, deadline time.Time, valid, displayFailure bool, renderErr error) (visitOutcome, error) {
+	if parent.Err() != nil {
+		return visitInterrupted, nil
+	}
+	if renderErr != nil {
+		return visitFailed, renderErr
+	}
+	if !deadline.IsZero() && (!time.Now().Before(deadline) || errors.Is(visit.Err(), context.DeadlineExceeded)) {
+		if displayFailure {
+			return visitInterrupted, nil
+		}
+		if valid {
+			return visitCompleted, nil
+		}
+		return visitFailed, errNoValidFrame
+	}
+	return visitInterrupted, nil
 }
 
-func (r *boardRotation) renderBoardVisit(ctx context.Context, entry plugins.BoardEntry, duration time.Duration, pinned bool) {
+func recordBoardVisit(health *plugins.BoardHealth, boardID string, outcome visitOutcome, err error) {
+	switch outcome {
+	case visitCompleted:
+		health.Succeeded()
+	case visitFailed:
+		reason := "The board renderer returned an error."
+		switch {
+		case errors.Is(err, errInvalidFrame):
+			reason = "The board returned a nil or incorrectly sized frame."
+		case errors.Is(err, errInvalidFrameDuration):
+			reason = "The board returned a non-positive frame duration."
+		case errors.Is(err, errNoValidFrame):
+			reason = "The visit ended without a valid frame."
+		}
+		count, disabled := health.FailedReason(reason)
+		slog.Error("board visit failed", "board", boardID, "reason", reason, "consecutiveFailures", count, "disabled", disabled)
+		if disabled {
+			slog.Error("board disabled; reinitialize it or restart Core to retry", "board", boardID)
+		}
+	}
+}
+
+// runBoard dispatches through the board's rendering interface.
+func (r *boardRotation) runBoard(ctx context.Context, entry plugins.BoardEntry) visitOutcome {
+	return r.renderBoardVisit(ctx, entry, time.Duration(entry.Config.EffectiveDurationSeconds())*time.Second, false)
+}
+
+func (r *boardRotation) renderBoardVisit(parent context.Context, entry plugins.BoardEntry, duration time.Duration, pinned bool) (outcome visitOutcome) {
+	ctx := parent
+	var cancel context.CancelFunc
+	var deadline time.Time
+	if duration > 0 && !pinned {
+		deadline = time.Now().Add(duration)
+		ctx, cancel = context.WithDeadline(parent, deadline)
+	} else {
+		ctx, cancel = context.WithCancel(parent)
+	}
+	defer cancel()
 	boardID := entry.Config.ID
 	if boardID == "" {
 		boardID = entry.Config.BoardId
 	}
-
-	switch entry.Board.GetType() {
-	case types.BoardTypeStatic:
-		staticBoard, ok := entry.Board.(types.StaticBoard)
-		if !ok {
-			slog.Warn("board declared static but doesn't implement StaticBoard", "board", entry.Config.BoardId)
+	var valid, displayFailure bool
+	var renderErr error
+	defer func() {
+		outcome, renderErr = finishVisit(parent, ctx, deadline, valid, displayFailure, renderErr)
+		recordBoardVisit(entry.Health(), boardID, outcome, renderErr)
+	}()
+	switch board := entry.Board.(type) {
+	case types.StaticBoard:
+		var raw image.Image
+		var err error
+		r.callBoard(ctx, func() { raw, err = board.Render(ctx) })
+		if ctx.Err() != nil {
 			return
 		}
-		frame := staticBoard.Render()
-		r.render(ctx, frame, boardID)
-		if pinned {
+		if err != nil {
+			renderErr = err
+			return
+		}
+		frame, err := transformFrame(entry.Transform, raw)
+		if err != nil {
+			renderErr = errInvalidFrame
+			return
+		}
+		valid = true
+		if !r.render(ctx, frame, boardID) && ctx.Err() == nil {
+			displayFailure = true
+		}
+		if pinned || duration == 0 {
 			r.holdFrame(ctx, nil, nil, func() { r.render(ctx, frame, boardID) })
-		} else if duration > 0 {
+		} else {
 			r.waitForFrame(ctx, duration, nil, frame, boardID)
 		}
-
-	case types.BoardTypeAnimated:
-		animBoard, ok := entry.Board.(types.AnimatedBoard)
-		if !ok {
-			slog.Warn("board declared animated but doesn't implement AnimatedBoard", "board", entry.Config.BoardId)
-			return
-		}
-		frames := animBoard.Render()
-		if len(frames) == 0 {
-			if pinned {
-				r.holdFrame(ctx, nil, nil, func() {})
-			}
-			return
-		}
-		deadline := time.Now().Add(duration)
-		for ctx.Err() == nil && (duration == 0 || time.Now().Before(deadline)) {
-			for _, frame := range frames {
-				if ctx.Err() != nil || (duration > 0 && !time.Now().Before(deadline)) {
-					break
-				}
-				r.render(ctx, frame.Img, boardID)
-				sleep := frame.Duration
-				if duration > 0 {
-					if remaining := time.Until(deadline); remaining < sleep {
-						sleep = remaining
-					}
-				}
-				r.waitForFrame(ctx, sleep, nil, frame.Img, boardID)
-			}
-			if duration == 0 && !pinned {
-				break
-			}
-		}
-
-	case types.BoardTypeDynamic:
-		dynBoard, ok := entry.Board.(types.DynamicBoard)
-		if !ok {
-			slog.Warn("board declared dynamic but doesn't implement DynamicBoard", "board", entry.Config.BoardId)
-			return
-		}
+	case types.DynamicBoard:
 		var changed <-chan struct{}
 		if entry.Datasource != nil {
 			changed = entry.Datasource.DataChanged()
 		}
-		r.runDynamic(ctx, boardID, duration, changed, dynBoard.Render)
+		valid, displayFailure, renderErr = r.runDynamic(ctx, boardID, duration, changed, entry.Transform, board.Render)
+	default:
+		renderErr = errors.New("board does not implement a rendering interface")
 	}
+	return
 }
 
-func (r *boardRotation) runDynamic(ctx context.Context, boardID string, duration time.Duration, changed <-chan struct{}, render func(types.RenderContext) types.AnimationFrame) {
+func (r *boardRotation) runDynamic(ctx context.Context, boardID string, duration time.Duration, changed <-chan struct{}, plan frames.Plan, render func(context.Context, types.RenderContext) (types.AnimationFrame, error)) (valid, displayFailure bool, renderErr error) {
 	started := time.Now()
 	deadline := started.Add(duration)
+	overruns := 0
 	for now := started; ctx.Err() == nil && (duration == 0 || now.Before(deadline)); now = time.Now() {
-		frame := render(types.RenderContext{
-			Now:          now,
-			Elapsed:      now.Sub(started),
-			SlotDuration: duration,
+		var frame types.AnimationFrame
+		var err error
+		r.callBoard(ctx, func() {
+			frame, err = render(ctx, types.RenderContext{Now: now, Elapsed: now.Sub(started), SlotDuration: duration})
 		})
-		r.render(ctx, frame.Img, boardID)
-		// Frame duration is measured from the render time, so slow renders don't drift.
+		if ctx.Err() != nil || (duration > 0 && !time.Now().Before(deadline)) {
+			return
+		}
+		if err != nil {
+			renderErr = err
+			return
+		}
+		if frame.Duration <= 0 {
+			renderErr = errInvalidFrameDuration
+			return
+		}
+		transformed, err := transformFrame(plan, frame.Img)
+		if err != nil {
+			renderErr = errInvalidFrame
+			return
+		}
+		valid = true
+		if !r.render(ctx, transformed, boardID) && ctx.Err() == nil {
+			displayFailure = true
+		}
 		sleep := time.Until(now.Add(frame.Duration))
+		wakeOnChange := changed
+		if sleep <= 0 {
+			overruns++
+			if overruns == 3 {
+				slog.Warn("board rendering repeatedly exceeded its frame duration", "board", boardID)
+			}
+			// Bound a sustained overrun even if the datasource continuously signals.
+			sleep = 10 * time.Millisecond
+			wakeOnChange = nil
+		} else {
+			overruns = 0
+		}
 		if duration > 0 {
 			sleep = min(sleep, time.Until(deadline))
 		}
-		r.waitForFrame(ctx, sleep, changed, frame.Img, boardID)
+		r.waitForFrame(ctx, sleep, wakeOnChange, transformed, boardID)
 	}
+	return
 }
 
-func (r *boardRotation) render(ctx context.Context, img image.Image, boardID string) {
+// callBoard lets scheduler events cancel a cooperative render without making
+// another call into the same board. The watcher owns scheduler state only while
+// the render call is in progress; the display loop joins it before continuing.
+func (r *boardRotation) callBoard(ctx context.Context, call func()) {
+	if r.checkVisit == nil {
+		call()
+		return
+	}
+	stop, done := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(done)
+		for {
+			select {
+			case <-stop:
+				return
+			case <-ctx.Done():
+				return
+			case <-r.alertChecks:
+			case <-r.reloadChecks:
+				if r.reload.acceptPowerOnly() {
+					r.syncBrightness(ctx)
+				}
+			case <-r.selectionChecks:
+			case <-r.playbackChecks:
+			case <-r.playbackExpiry:
+			}
+			if !r.checkVisit() {
+				return
+			}
+		}
+	}()
+	call()
+	close(stop)
+	<-done
+}
+
+func transformFrame(plan frames.Plan, frame image.Image) (image.Image, error) {
+	// Hand-built scheduler entries in callers without initialization have no
+	// sizing plan. Initialized application boards always carry one.
+	if plan.Native.Width == 0 {
+		if frame == nil {
+			return nil, errors.New("board returned a nil frame")
+		}
+		return frame, nil
+	}
+	return plan.Apply(frame)
+}
+
+func (r *boardRotation) render(ctx context.Context, img image.Image, boardID string) bool {
 	if r.reload.acceptPowerOnly() {
 		r.syncBrightness(ctx)
 	}
 	if ctx.Err() != nil || (r.playlists != nil && r.playlists.at(time.Now()) != r.activePlaylist) ||
 		(r.checkVisit != nil && !r.checkVisit()) {
-		return
+		return false
 	}
 	select {
 	case <-r.brightnessChecks:
@@ -261,9 +395,10 @@ func (r *boardRotation) render(ctx context.Context, img image.Image, boardID str
 	}
 	if err := r.display.Render(img); err != nil {
 		slog.Error("render error", "board", boardID, "err", err)
-		return
+		return false
 	}
 	r.power.recordBoard(boardID)
+	return true
 }
 
 func (r *boardRotation) waitForFrame(ctx context.Context, duration time.Duration, changed <-chan struct{}, frame image.Image, boardID string) {

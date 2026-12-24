@@ -8,7 +8,15 @@
   },
   "management": {
     "enabled": true,
-    "listen": ":8081"
+    "listen": ":8081",
+    "allowedOrigins": []
+  },
+  "startup": {
+    "timeoutSeconds": 30,
+    "datasourceTimeoutSeconds": 10
+  },
+  "rendering": {
+    "scaling": "both"
   },
   "scheduling": {
     "playlists": [

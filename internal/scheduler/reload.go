@@ -1,9 +1,10 @@
 package scheduler
 
 import (
+	"context"
 	"reflect"
 	"slices"
-	"sync/atomic"
+	"sync"
 
 	"github.com/benwiebe/udb-core/internal/config"
 	"github.com/benwiebe/udb-core/internal/plugins"
@@ -31,7 +32,7 @@ func (p RotationPlan) equivalent(other RotationPlan) bool {
 
 func sameBoard(a, b plugins.BoardEntry) bool {
 	if a.Instance != nil || b.Instance != nil {
-		return a.Instance == b.Instance && a.Config.ID == b.Config.ID && a.Config.DurationSeconds == b.Config.DurationSeconds
+		return a.Instance == b.Instance && a.Config.ID == b.Config.ID && a.Config.EffectiveDurationSeconds() == b.Config.EffectiveDurationSeconds()
 	}
 	return reflect.DeepEqual(a.Config, b.Config) && samePluginInstance(a.Board, b.Board)
 }
@@ -50,18 +51,50 @@ type scheduleUpdate struct {
 // ScheduleUpdates holds the latest validated change. Submitting does not wait
 // for a synchronous render or an active alert to finish.
 type ScheduleUpdates struct {
-	next    atomic.Pointer[scheduleUpdate]
+	mu      sync.Mutex
+	next    *scheduleUpdate
+	current *RotationPlan
+	owner   boardOwnership
+	cleanup boardCleanup
+	closed  bool
 	changed chan struct{}
 }
 
 func NewScheduleUpdates() *ScheduleUpdates {
-	return &ScheduleUpdates{changed: make(chan struct{}, 1)}
+	u := &ScheduleUpdates{changed: make(chan struct{}, 1)}
+	u.owner.cleanup = &u.cleanup
+	return u
 }
 
-// Submit replaces any plan the scheduler has yet to accept. Applied is called
-// by the scheduler when it takes ownership of the plan.
+// SetInitial establishes ownership before editors can submit replacement plans.
+func (u *ScheduleUpdates) SetInitial(plan RotationPlan) {
+	if u == nil {
+		return
+	}
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	if u.closed || u.current != nil {
+		return
+	}
+	copy := plan
+	u.current = &copy
+	u.owner.retain(plan)
+}
+
+// Submit replaces any plan the scheduler has yet to accept.
 func (u *ScheduleUpdates) Submit(plan SchedulePlan, applied func()) {
-	u.next.Store(&scheduleUpdate{plan, applied})
+	u.mu.Lock()
+	if u.closed {
+		u.mu.Unlock()
+		return
+	}
+	u.owner.retain(plan.Rotation)
+	old := u.next
+	u.next = &scheduleUpdate{plan, applied}
+	if old != nil {
+		u.owner.release(old.plan.Rotation)
+	}
+	u.mu.Unlock()
 	u.notify()
 }
 
@@ -70,6 +103,50 @@ func (u *ScheduleUpdates) notify() {
 	case u.changed <- struct{}{}:
 	default:
 	}
+}
+
+func (u *ScheduleUpdates) pending() *scheduleUpdate { u.mu.Lock(); defer u.mu.Unlock(); return u.next }
+func (u *ScheduleUpdates) take(equivalent *RotationPlan) *scheduleUpdate {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	if u.next == nil || (equivalent != nil && !equivalent.equivalent(u.next.plan.Rotation)) {
+		return nil
+	}
+	next := u.next
+	u.next = nil
+	return next
+}
+func (u *ScheduleUpdates) activate(plan RotationPlan) {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	old := u.current
+	copy := plan
+	u.current = &copy
+	if old != nil {
+		u.owner.release(*old)
+	}
+}
+
+// Close retires all owned instances and waits for cleanup within ctx's budget.
+// Call after the display loop and producers have stopped.
+func (u *ScheduleUpdates) Close(ctx context.Context) {
+	if u == nil {
+		return
+	}
+	u.mu.Lock()
+	if !u.closed {
+		u.closed = true
+		if u.next != nil {
+			u.owner.release(u.next.plan.Rotation)
+			u.next = nil
+		}
+		if u.current != nil {
+			u.owner.release(*u.current)
+			u.current = nil
+		}
+	}
+	u.mu.Unlock()
+	u.cleanup.wait(ctx)
 }
 
 // rotationReload is owned by the display loop and survives off-hours.
@@ -86,7 +163,7 @@ func (r *rotationReload) rotationPending() bool {
 	if r == nil {
 		return false
 	}
-	change := r.updates.next.Load()
+	change := r.updates.pending()
 	return change != nil && (r.current == nil || !r.current.equivalent(change.plan.Rotation))
 }
 
@@ -99,8 +176,9 @@ func (r *rotationReload) notifications() <-chan struct{} {
 
 func (r *rotationReload) accept() {
 	if r != nil {
-		if change := r.updates.next.Swap(nil); change != nil {
+		if change := r.updates.take(nil); change != nil {
 			r.apply(change)
+			r.updates.activate(change.plan.Rotation)
 		}
 	}
 }
@@ -110,12 +188,12 @@ func (r *rotationReload) acceptPowerOnly() bool {
 	if r == nil || r.current == nil {
 		return false
 	}
-	change := r.updates.next.Load()
-	if change == nil || !r.current.equivalent(change.plan.Rotation) ||
-		!r.updates.next.CompareAndSwap(change, nil) {
+	change := r.updates.take(r.current)
+	if change == nil {
 		return false
 	}
 	r.apply(change)
+	r.updates.activate(change.plan.Rotation)
 	return true
 }
 

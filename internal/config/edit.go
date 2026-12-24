@@ -17,10 +17,11 @@ type ConfigEditStatus struct {
 	ReloadError   string   `json:"reloadError,omitempty"`
 	RestartFields []string `json:"restartFields,omitempty"`
 	Warning       string   `json:"warning,omitempty"`
+	UnknownFields []string `json:"unknownFields,omitempty"`
 }
 
 func (editor *ScheduleEditor) editStatus(fields map[string]any, revision configRevision, applied *appliedConfig) ConfigEditStatus {
-	status := ConfigEditStatus{RestartFields: editor.loader.restartFields(fields)}
+	status := ConfigEditStatus{RestartFields: editor.loader.restartFields(fields), UnknownFields: unknownConfigFields(fields)}
 	if revision == editor.observed {
 		status.ReloadError = editor.rejected
 	}
@@ -52,20 +53,23 @@ func (editor *ScheduleEditor) readForSave(expected string) (*RootConfig, map[str
 func (editor *ScheduleEditor) commitEdit(ctx context.Context, data []byte, before configRevision, invalid error) (*RootConfig, map[string]any, configRevision, string, error) {
 	cfg, fields, err := parseConfig(data)
 	if err != nil {
-		return nil, nil, before, "", err
+		return nil, nil, before, "", fmt.Errorf("%w: %v", invalid, err)
 	}
 	settings := settingsFrom(fields)
 	// A rejected external edit can be repaired back to the last submitted settings.
 	changed := !reflect.DeepEqual(settings, editor.submitted)
 	var prepared PreparedConfig
 	if changed {
-		prepared, err = editor.prepare(cfg)
+		prepared, err = editor.prepare(ctx, cfg)
 		if err != nil {
 			return nil, nil, before, "", fmt.Errorf("%w: %v", invalid, err)
 		}
 	}
 	durability, err := replaceConfig(ctx, editor.loader.configPath, data, before)
 	if err != nil {
+		if changed && prepared.Discard != nil {
+			prepared.Discard()
+		}
 		return nil, nil, before, "", err
 	}
 	revision := sha256.Sum256(data)

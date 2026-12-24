@@ -23,7 +23,7 @@ Core validates changes to `boards`, `alert_boards`, `scheduling`, and `power_man
 
 A rotation edit waits for the current render to return and any active alert to finish. The scheduler then starts at the first eligible board in the selected rotation. Queued alerts retain their order for unchanged alert bindings. Removed or changed alert bindings drop their previously queued deliveries. With no eligible regular board, UDB displays black while it waits for an alert or a new rotation. A power-only edit preserves the current visit while the display stays awake. Changes apply during off-hours without waking the panel unless the power schedule now calls for it.
 
-Check the UDB log for `config reload applied`. `config reload queued` means the scheduler is waiting to take the change. If the file is incomplete, missing, or invalid, UDB keeps the running configuration and tries again on the next save. Changes to `display`, `plugins`, `datasources`, or `management` require a restart. The `config reload requires restart` log names the affected sections. If one save includes both live changes and restart-required changes, the whole save waits for restart.
+Check the UDB log for `config reload applied`. `config reload queued` means the scheduler is waiting to take the change. If the file is incomplete, missing, or invalid, UDB keeps the running configuration and tries again on the next save. Duplicate JSON keys are rejected, including inside plugin settings. Unknown Core fields are ignored with path-specific warnings in logs and the editor; plugin settings are opaque to Core. Editors preserve unknown fields attached to their original objects when reordering. An ambiguous nested condition edit is rejected rather than discarding unknown settings. Changes to `display`, `plugins`, `datasources`, `startup`, `rendering`, or `management` require a restart. The `config reload requires restart` log names the affected sections. If one save includes both live changes and restart-required changes, the whole save waits for restart.
 
 ## `management`
 
@@ -39,6 +39,18 @@ Set `management.listen` to change the port (`":8090"`) or bind to one IP. The fo
 
 To disable management entirely, set `"management": { "enabled": false }`. Restart UDB after changing either setting.
 
+Add `allowedOrigins` to permit browser-facing DNS names or HTTPS proxy origins:
+`"allowedOrigins": ["http://scoreboard.home.arpa:8081"]`. The request Host must
+match the configured origin; write requests must also carry that origin. A proxy
+must preserve the browser-facing Host. If it handles authentication, bind Core
+to loopback and protect both the UI and API at the proxy.
+
+Optional `"basicAuth": {"username": "operator", "password": "replace-me"}`
+requires the browser prompt for the entire UI and API. Store the real credential
+only in your private config file, with restrictive permissions. Basic Auth over
+plain HTTP exposes credentials and traffic to observers; use HTTPS or an encrypted
+tunnel on less trusted networks. These settings require a restart.
+
 **Wake now** and **Off now** temporarily override the panel’s power. The override ends at the next scheduled sleep or wake, or after one hour when the schedule has no transition. **Resume schedule** clears it immediately. Overrides are held in memory.
 
 The **Playback** section on **Now** shows the active playlist and playback mode.
@@ -49,9 +61,14 @@ The **Playback** section on **Now** shows the active playlist and playback mode.
 
 Display power takes precedence over playback. Alerts can interrupt a pin, and a pin takes precedence over saved board overrides. Saved overrides still take precedence over playlists. A new pin or playlist selection replaces the previous temporary mode. Start a playlist, pin, or jump while the display is awake. A timed selection can expire during an alert or display sleep. Playback changes clear on restart and leave `config.json` unchanged.
 
-Open **Playlists** to create or rename playlists, add and reorder initialized boards, set visit lengths and weekly windows, and choose the default playlist. An empty duration uses the board’s configured duration. A duration of `0` uses the board type’s default behavior. Board instances need IDs in the top-level `boards` section before they can appear in the editor.
+Open **Playlists** to create or rename playlists, add and reorder initialized boards, set visit lengths and weekly windows, and choose the default playlist. An empty duration uses the board’s configured duration. A duration of `0` holds the board indefinitely. Board instances need IDs in the top-level `boards` section before they can appear in the editor.
 
 Open **Boards** to add, edit, remove, or reorder regular boards and alert boards. Regular board order sets the fallback rotation. Choose from the board types provided by plugins configured at startup and compatible running datasources. Set an ID to make a regular board available to playlists and overrides. Use **Advanced configuration** to edit the board-specific settings as a raw JSON object.
+
+The overview shows datasource startup readiness, timeouts and recovery, plus
+unavailable or disabled board instances. Datasource readiness refers to the
+initial snapshot and is not a continuous connection-health indicator. A board
+that fails three consecutive visits is disabled until reinitialized or restarted.
 
 Use **Saved override rules** under **Boards** to select a target, set priority and visit length, and build conditions from fields exposed by running datasources. Before deleting a regular board, follow the **Playlists** link to remove its visits, then retarget or delete any override rules that use it. An intentionally empty regular rotation is allowed once its references are resolved.
 
@@ -190,7 +207,7 @@ Use `scheduling.playlists` to choose which boards run at different times. A play
 - Windows use the same [timezone, days, and overnight rules](#weekly-display-off-hours) as off-hours. A playlist matches when any of its windows matches.
 - The matching playlist with the highest `priority` wins. Priority defaults to `0`. Equal-priority playlists activated by weekly windows alone must have disjoint windows. In the example, the weekend playlist takes over at 09:00 on Saturday and Sunday, and the morning playlist returns at 10:30.
 - When no eligible playlist matches, UDB uses the top-level `boards` in their configured order. Set `scheduling.default_playlist` to a playlist ID to choose an explicit fallback. A playlist without activation criteria can serve as that fallback.
-- An entry can override `durationSeconds` for that visit. Omit the field to inherit the board's duration. Explicit `0` uses the [zero-duration behavior](#durationseconds--0-behavior-by-board-type) for that board type. You can reference the same board more than once in a playlist.
+- An entry can override `durationSeconds` for that visit. Omit the field to inherit the board's duration. Explicit `0` holds the board indefinitely. You can reference the same board more than once in a playlist.
 - Playlist IDs must be unique and each playlist needs at least one board. Board references must resolve to initialized boards with unique top-level IDs.
 
 When the active playlist changes, UDB ends the current visit after any in-flight render returns and starts the new playlist at its first entry. The current visit continues while the same playlist wins. Off-hours take precedence, and on wake UDB starts the playlist that applies at that time.
@@ -361,6 +378,23 @@ Optional settings for plugins compiled into UDB. Use the `plugin` field in `data
 
 ---
 
+## `rendering`
+
+`scaling` restricts board scaling to `none`, `up`, `down`, or `both` (the
+default). A board's own policy can restrict this further. Core preserves the
+aspect ratio, uses whole-number upscale or reciprocal whole-number downscale,
+and centers the result with black padding. Downscaling can lose text detail.
+
+## `startup`
+
+Both values are optional positive integers in seconds. `timeoutSeconds` defaults
+to 30 and caps the datasource startup wait. `datasourceTimeoutSeconds` defaults to 10 and
+sets the per-datasource deadline, which includes initialization, start, and
+initial readiness. A datasource can override its deadline with
+`startupTimeoutSeconds`; the global deadline still takes precedence. A source
+that starts but becomes ready after its deadline continues refreshing and can
+recover without a restart.
+
 ## `datasources`
 
 Named datasource instances. Boards reference these by the `id` you give them here.
@@ -370,7 +404,8 @@ Named datasource instances. Boards reference these by the `id` you give them her
 | `id` | string | Yes | Your name for this datasource instance. Referenced by boards via the `datasource` field. |
 | `plugin` | string | Yes | The `id` of the plugin that provides this datasource. |
 | `datasourceId` | string | Yes | The datasource identifier within the plugin (from `GetDatasourceMap()`). |
-| `config` | object | No | Arbitrary JSON passed to the datasource during `Init(config)`. |
+| `startupTimeoutSeconds` | integer | No | Positive per-instance startup deadline in seconds. Defaults to `startup.datasourceTimeoutSeconds`. |
+| `config` | object | No | Arbitrary JSON passed to the datasource during `Init(ctx, config)`. |
 
 ### Example
 
@@ -395,19 +430,17 @@ The configured board instances, in fallback rotation order.
 | `id` | string | For playlist references | The user-defined identifier for this board instance. |
 | `plugin` | string | Yes | The `id` of the plugin that provides this board. |
 | `boardId` | string | Yes | The board identifier within the plugin (from `GetBoardMap()`). |
-| `durationSeconds` | int | No | How long to show this board before advancing to the next. `0` or omitted behaves differently per board type — see below. |
+| `durationSeconds` | int | No | How long to show this board before advancing to the next. Omitted defaults to 10 seconds; explicit `0` holds the board indefinitely. |
 | `config` | object | No | Arbitrary JSON passed to the board during `Init()`. |
-| `datasource` | string | No | The `id` of the datasource to wire to this board. If omitted, the core will attempt to auto-match by type. |
+| `datasource` | string | No | The `id` of the datasource to wire to this board. If omitted, exactly one configured datasource must match the required type; unknown configured datasource types prevent automatic selection. |
 
-### durationSeconds = 0 behavior by board type
+An indefinite static visit holds its image; an indefinite dynamic visit continues
+rendering frames. Either can be interrupted by a schedule change, off-hours,
+or shutdown.
 
-| Board type | Behavior when `durationSeconds` is 0 or omitted |
-|------------|--------------------------------------------------|
-| `static` | Renders once then immediately advances to the next board. The image is shown for only one display cycle before the loop moves on. |
-| `animated` | Plays through all frames exactly once, then advances to the next board. |
-| `dynamic` | Renders frames until the active playlist changes, off-hours begin, or the process stops. Set a positive duration to advance to another board during the rotation. |
-
-For `static` and `animated` boards, set `durationSeconds` to control how long they hold before advancing.
+If a board repeatedly returns invalid frames or rendering errors, Core retries on
+its next visit and disables that instance after three consecutive failed visits.
+Correct its settings and reinitialize it, or restart Core, to retry.
 
 ### Example
 
@@ -483,7 +516,7 @@ holds a blank frame between visits.
 
 ## Datasource Auto-Matching
 
-If a board's `datasource` field is omitted, UDB compares the board's required datasource type (from `board.GetDatasourceType()`) against all loaded datasources' types (from `datasource.GetType()`). If exactly one match is found, it is used automatically. If zero or multiple matches are found, a warning is logged — provide an explicit `datasource` field to resolve ambiguity.
+If a board's `datasource` field is omitted, UDB compares the board's required datasource type against all configured datasource instances. Automatic binding requires exactly one compatible instance, even if another compatible instance is unavailable. If a datasource failed initialization and its type is unknown, automatic binding is unsafe and requires an explicit `datasource` field. An explicit binding must exist and have the required type. Boards whose required datasource is unavailable are omitted until they can be prepared.
 
 ---
 

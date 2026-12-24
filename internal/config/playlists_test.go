@@ -139,3 +139,93 @@ func testScheduleEditor(loader *ConfigLoader, boards []PlaylistBoardOption, prep
 		return PreparedConfig{Boards: boards, Submit: submit}, err
 	})
 }
+
+func TestPlaylistEditPreservesUnknownFieldsAcrossReordering(t *testing.T) {
+	const initial = `{"boards":[{"id":"one"},{"id":"two"}],"scheduling":{"default_playlist":"p","playlists":[{"id":"p","futurePlaylist":{"keep":1},"when":{"datasource":"d","field":"f","equals":true,"futureCondition":"keep"},"boards":[{"board":"one","futureVisit":"one","when":{"datasource":"d","field":"f","equals":true,"futureNested":"keep"}},{"board":"two","futureVisit":"two"}],"windows":[{"start":"01:00","end":"02:00","futureWindow":"first"},{"start":"03:00","end":"04:00","futureWindow":"second"}]}]}}`
+	path := filepath.Join(t.TempDir(), "config.json")
+	if err := os.WriteFile(path, []byte(initial), 0600); err != nil {
+		t.Fatal(err)
+	}
+	loader := NewConfigLoaderWithPath(path)
+	if err := loader.Load(); err != nil {
+		t.Fatal(err)
+	}
+	editor := NewScheduleEditor(loader, BoardCatalog{}, nil, func(*RootConfig) (PreparedConfig, error) {
+		return PreparedConfig{Submit: func(done func()) { done() }}, nil
+	})
+	view, revision, err := editor.Playlists()
+	if err != nil {
+		t.Fatal(err)
+	}
+	entry := &view.Playlists[0]
+	entry.Boards[0], entry.Boards[1] = entry.Boards[1], entry.Boards[0]
+	entry.Windows[0], entry.Windows[1] = entry.Windows[1], entry.Windows[0]
+	entry.Windows[0].Start = "03:15"
+	if _, _, err := editor.SavePlaylists(context.Background(), revision, view.PlaylistSettings); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var root struct {
+		Scheduling struct {
+			Playlists []struct {
+				FuturePlaylist map[string]int   `json:"futurePlaylist"`
+				When           map[string]any   `json:"when"`
+				Boards         []map[string]any `json:"boards"`
+				Windows        []map[string]any `json:"windows"`
+			} `json:"playlists"`
+		} `json:"scheduling"`
+	}
+	if err := json.Unmarshal(data, &root); err != nil {
+		t.Fatal(err)
+	}
+	p := root.Scheduling.Playlists[0]
+	if p.FuturePlaylist["keep"] != 1 || p.When["futureCondition"] != "keep" || p.Boards[0]["futureVisit"] != "two" || p.Boards[1]["futureVisit"] != "one" || p.Boards[1]["when"].(map[string]any)["futureNested"] != "keep" || p.Windows[0]["futureWindow"] != "second" || p.Windows[1]["futureWindow"] != "first" || p.Windows[0]["start"] != "03:15" {
+		t.Fatalf("unknown fields lost or mismatched: %s", data)
+	}
+}
+
+func TestReorderingIdenticalWindowsMovesUnknownFields(t *testing.T) {
+	initial := `{"scheduling":{"playlists":[{"id":"p","boards":[],"windows":[{"start":"01:00","end":"02:00","future":"first"},{"start":"01:00","end":"02:00","future":"second"}]}]}}`
+	path := filepath.Join(t.TempDir(), "config.json")
+	if err := os.WriteFile(path, []byte(initial), 0600); err != nil {
+		t.Fatal(err)
+	}
+	loader := NewConfigLoaderWithPath(path)
+	if err := loader.Load(); err != nil {
+		t.Fatal(err)
+	}
+	editor := NewScheduleEditor(loader, BoardCatalog{}, nil, func(*RootConfig) (PreparedConfig, error) {
+		t.Fatal("semantically unchanged schedule should not be submitted")
+		return PreparedConfig{}, nil
+	})
+	view, revision, err := editor.Playlists()
+	if err != nil {
+		t.Fatal(err)
+	}
+	windows := view.Playlists[0].Windows
+	windows[0], windows[1] = windows[1], windows[0]
+	if _, next, err := editor.SavePlaylists(context.Background(), revision, view.PlaylistSettings); err != nil || next == revision {
+		t.Fatalf("reorder not saved: %q %v", next, err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var root struct {
+		Scheduling struct {
+			Playlists []struct {
+				Windows []map[string]any `json:"windows"`
+			} `json:"playlists"`
+		} `json:"scheduling"`
+	}
+	if err := json.Unmarshal(data, &root); err != nil {
+		t.Fatal(err)
+	}
+	got := root.Scheduling.Playlists[0].Windows
+	if got[0]["future"] != "second" || got[1]["future"] != "first" {
+		t.Fatalf("lost window identity: %s", data)
+	}
+}

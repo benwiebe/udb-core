@@ -13,7 +13,7 @@ type Override = { source?: number; board: string; priority?: number; durationSec
 type Settings = { boards: Regular[]; alertBoards: Alert[]; overrides: Override[] }
 type View = Settings & {
   boardTypes: BoardType[]; alertTypes: BoardType[]; datasources: Datasource[]
-  playlistReferences?: Record<string, string[]>; applied: boolean; reloadError?: string; restartFields?: string[]; warning?: string
+  playlistReferences?: Record<string, string[]>; applied: boolean; reloadError?: string; restartFields?: string[]; warning?: string; unknownFields?: string[]
 }
 type Row = { key: number }
 type DraftBoard<T> = T & Row & { json: string; fixedId?: boolean }
@@ -114,6 +114,7 @@ export function BoardsEditor() {
             reloadError: incoming.view.reloadError,
             restartFields: incoming.view.restartFields,
             warning: incoming.view.warning,
+            unknownFields: incoming.view.unknownFields,
             ...(incoming.revision === revision && {
               boardTypes: incoming.view.boardTypes,
               alertTypes: incoming.view.alertTypes,
@@ -231,11 +232,11 @@ export function BoardsEditor() {
                         }))
                       }} />
                   </label>
-                  <Seconds label="Duration (seconds)" value={board.durationSeconds} change={durationSeconds => change({ durationSeconds })} />
+                  <Seconds label="Duration (seconds; 0 is indefinite)" value={board.durationSeconds} change={durationSeconds => change({ durationSeconds })} />
                 </div>
                 <BoardFields board={board} types={boards} sources={sources} change={change} />
               </>}
-              summary={board => `${board.id || 'Untitled board'} · ${boards.find(type => type.plugin === board.plugin && type.boardId === board.boardId)?.name || board.boardId || 'Choose type'} · ${board.datasource || 'Automatic datasource'} · ${board.durationSeconds === undefined ? 'Default duration' : `${board.durationSeconds}s`}`}
+              summary={board => `${board.id || 'Untitled board'} · ${boards.find(type => type.plugin === board.plugin && type.boardId === board.boardId)?.name || board.boardId || 'Choose type'} · ${board.datasource || 'Automatic datasource'} · ${board.durationSeconds === undefined ? '10s (default)' : board.durationSeconds === 0 ? 'Indefinite' : `${board.durationSeconds}s`}`}
               blocked={board => {
                 if (!board.id) return
                 const playlists = view.playlistReferences?.[board.id] ?? []
@@ -282,6 +283,7 @@ export function BoardsEditor() {
             <div aria-live="polite" className="editor-save-status">
               {saving ? 'Saving…' : dirty ? 'Unsaved changes' : external ? 'File changed' : needsRestart || view.reloadError ? '' : view.applied ? 'Saved and applied' : 'Saved · waiting for scheduler'}
               {view.warning && <p>{view.warning}</p>}
+              {!!view.unknownFields?.length && <p>Unknown configuration fields are ignored: {view.unknownFields.join(', ')}. Check spelling or the UDB version.</p>}
             </div>
             <button type="button" className="secondary" disabled={loading || saving} onClick={() => void reload()}>Reload</button>
             <button className="primary" disabled={!dirty || saving || loading || external || !!needsRestart}>Save boards</button>

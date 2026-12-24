@@ -102,7 +102,7 @@ func TestOverrideConditionsReadOnceAndRequirePresentFreshFacts(t *testing.T) {
 	}]}`), &cfg); err != nil {
 		t.Fatal(err)
 	}
-	boards := []plugins.BoardEntry{{Config: config.BoardConfig{ID: "game", DurationSeconds: 5}}}
+	boards := []plugins.BoardEntry{{Config: config.BoardConfig{ID: "game", DurationSeconds: intPtr(5)}}}
 	loaded := map[string]types.Datasource{"feed": feed, "unavailable": unavailable}
 	started := map[string]types.Datasource{"feed": feed}
 	schedule, err := NewBoardOverrideSchedule(cfg.BoardOverrides, playlistBoardConfigs(boards), boards,
@@ -289,8 +289,8 @@ func TestNumericBoardOverridesUseInclusiveThresholds(t *testing.T) {
 		t.Fatal(err)
 	}
 	boards := []plugins.BoardEntry{
-		{Config: config.BoardConfig{ID: "flight-details", DurationSeconds: 5}},
-		{Config: config.BoardConfig{ID: "close-flight", DurationSeconds: 5}},
+		{Config: config.BoardConfig{ID: "flight-details", DurationSeconds: intPtr(5)}},
+		{Config: config.BoardConfig{ID: "close-flight", DurationSeconds: intPtr(5)}},
 	}
 	feed := &factDatasource{}
 	feeds := map[string]types.Datasource{"feed": feed}
@@ -337,3 +337,5 @@ func TestNumericBoardOverridesUseInclusiveThresholds(t *testing.T) {
 		})
 	}
 }
+
+func intPtr(n int) *int { return &n }

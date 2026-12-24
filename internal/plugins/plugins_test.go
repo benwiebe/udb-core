@@ -1,14 +1,19 @@
 package plugins
 
+import udbctx "context"
+
 import (
 	"context"
 	"encoding/json"
 	"errors"
+	"image"
 	"testing"
 
 	"github.com/benwiebe/udb-core/internal/config"
 	"github.com/benwiebe/udb-plugin-library/types"
 )
+
+var fixtureReady = func() <-chan struct{} { ch := make(chan struct{}); close(ch); return ch }()
 
 // ── fake board ────────────────────────────────────────────────────────────────
 
@@ -23,9 +28,11 @@ type fakeBoard struct {
 func (b *fakeBoard) GetId() string                                   { return b.id }
 func (b *fakeBoard) GetName() string                                 { return b.id }
 func (b *fakeBoard) GetSupportedDimensions() []types.BoardDimensions { return nil }
-func (b *fakeBoard) GetType() types.BoardType                        { return types.BoardTypeStatic }
 func (b *fakeBoard) GetDatasourceType() string                       { return b.dsType }
-func (b *fakeBoard) Init(_ json.RawMessage, _ types.Datasource, dims types.BoardDimensions) error {
+func (b *fakeBoard) Render(udbctx.Context) (image.Image, error) {
+	return image.NewRGBA(image.Rect(0, 0, 1, 1)), nil
+}
+func (b *fakeBoard) Init(_ udbctx.Context, _ json.RawMessage, _ types.Datasource, dims types.BoardDimensions) error {
 	b.initCalled = true
 	b.initDims = dims
 	return b.initErr
@@ -46,7 +53,7 @@ type fakeDatasource struct {
 func (d *fakeDatasource) GetId() string   { return d.id }
 func (d *fakeDatasource) GetName() string { return d.id }
 func (d *fakeDatasource) GetType() string { return d.dsType }
-func (d *fakeDatasource) Init(cfg json.RawMessage) error {
+func (d *fakeDatasource) Init(_ context.Context, cfg json.RawMessage) error {
 	d.initCalled = true
 	d.initConfig = cfg
 	return d.initErr
@@ -54,6 +61,8 @@ func (d *fakeDatasource) Init(cfg json.RawMessage) error {
 func (d *fakeDatasource) GetData() any                  { return nil }
 func (d *fakeDatasource) Start(_ context.Context) error { d.started = true; return d.startErr }
 func (d *fakeDatasource) DataChanged() <-chan struct{}  { return nil }
+func (d *fakeDatasource) Ready() <-chan struct{}        { return fixtureReady }
+func (d *fakeDatasource) Stop() error                   { return nil }
 
 type fakeDatasourcePlugin struct {
 	id   string
@@ -68,70 +77,21 @@ func (p *fakeDatasourcePlugin) GetDatasourceMap() map[string]types.DatasourceFac
 
 // ── WireDatasources ───────────────────────────────────────────────────────────
 
-func TestLoadDatasources_InitCalledWithConfig(t *testing.T) {
-	var created *fakeDatasource
-	pluginData := PluginData{
-		ById: PluginMap{
-			"test-plugin": &fakeDatasourcePlugin{
-				id:   "test-plugin",
-				name: "Test Plugin",
-				ds: map[string]types.DatasourceFactory{
-					"calendar": func() types.Datasource {
-						created = &fakeDatasource{id: "calendar", dsType: "type-a"}
-						return created
-					},
-				},
-			},
-		},
-	}
-	cfg := json.RawMessage(`{"url":"https://example.com/calendar.ics"}`)
-
-	result := LoadDatasources(pluginData, config.DatasourcesConfig{
-		{Id: "cal", Plugin: "test-plugin", DatasourceId: "calendar", Config: cfg},
-	}, nil, nil)
-
-	if len(result) != 1 {
-		t.Fatalf("expected 1 datasource, got %d", len(result))
-	}
-	if created == nil || !created.initCalled {
-		t.Fatal("expected datasource Init to be called")
-	}
-	if string(created.initConfig) != string(cfg) {
-		t.Fatalf("expected datasource config %s, got %s", string(cfg), string(created.initConfig))
-	}
+type synchronizedInitDatasource struct {
+	fakeDatasource
+	entered chan<- struct{}
+	release <-chan struct{}
 }
 
-func TestLoadDatasources_FailedInitDropped(t *testing.T) {
-	pluginData := PluginData{
-		ById: PluginMap{
-			"test-plugin": &fakeDatasourcePlugin{
-				id:   "test-plugin",
-				name: "Test Plugin",
-				ds: map[string]types.DatasourceFactory{
-					"calendar": func() types.Datasource {
-						return &fakeDatasource{id: "calendar", dsType: "type-a", initErr: errors.New("bad config")}
-					},
-				},
-			},
-		},
-	}
-
-	reports := 0
-	result := LoadDatasources(pluginData, config.DatasourcesConfig{
-		{Id: "cal", Plugin: "test-plugin", DatasourceId: "calendar"},
-	}, func() { reports++ }, nil)
-	if reports != 1 {
-		t.Fatalf("expected one startup warning, got %d", reports)
-	}
-
-	if len(result) != 0 {
-		t.Fatalf("expected failed-init datasource to be dropped, got %d entries", len(result))
-	}
+func (d *synchronizedInitDatasource) Init(context.Context, json.RawMessage) error {
+	d.entered <- struct{}{}
+	<-d.release
+	return nil
 }
 
 func TestWireDatasources_Explicit(t *testing.T) {
 	ds := &fakeDatasource{id: "ds1", dsType: "type-a"}
-	board := &fakeBoard{id: "b1"}
+	board := &fakeBoard{id: "b1", dsType: "type-a"}
 	boards := []BoardEntry{{Board: board, Config: config.BoardConfig{Datasource: "ds1"}}}
 
 	WireDatasources(boards, map[string]types.Datasource{"ds1": ds}, nil)
@@ -142,7 +102,7 @@ func TestWireDatasources_Explicit(t *testing.T) {
 }
 
 func TestWireDatasources_ExplicitNotFound(t *testing.T) {
-	board := &fakeBoard{id: "b1"}
+	board := &fakeBoard{id: "b1", dsType: "type-a"}
 	boards := []BoardEntry{{Board: board, Config: config.BoardConfig{Datasource: "missing"}}}
 
 	WireDatasources(boards, map[string]types.Datasource{}, nil)
@@ -235,63 +195,47 @@ func TestInitBoards_FailedInitDropped(t *testing.T) {
 	}
 }
 
-// ── StartDatasources ──────────────────────────────────────────────────────────
-
-func TestStartDatasources_AllStart(t *testing.T) {
-	ds1 := &fakeDatasource{id: "ds1"}
-	ds2 := &fakeDatasource{id: "ds2"}
-	dsMap := map[string]types.Datasource{"ds1": ds1, "ds2": ds2}
-
-	result := StartDatasources(context.Background(), dsMap, nil, nil)
-
-	if len(result) != 2 {
-		t.Fatalf("expected 2 started datasources, got %d", len(result))
-	}
-	if !ds1.started || !ds2.started {
-		t.Fatal("expected Start to be called on all datasources")
-	}
-}
-
-func TestStartDatasources_FailedStartDropped(t *testing.T) {
-	good := &fakeDatasource{id: "good"}
-	bad := &fakeDatasource{id: "bad", startErr: errors.New("start failed")}
-	dsMap := map[string]types.Datasource{"good": good, "bad": bad}
-
-	result := StartDatasources(context.Background(), dsMap, nil, nil)
-
-	if len(result) != 1 {
-		t.Fatalf("expected 1 datasource after failed start dropped, got %d", len(result))
-	}
-	if _, ok := result["good"]; !ok {
-		t.Fatal("expected the successfully-started datasource in result")
-	}
-}
-
-func TestStartupProgressCountsDatasourceOutcomesOnce(t *testing.T) {
-	plugin := &fakeDatasourcePlugin{
-		id: "source",
-		ds: map[string]types.DatasourceFactory{
-			"good":       func() types.Datasource { return &fakeDatasource{} },
-			"init-fail":  func() types.Datasource { return &fakeDatasource{initErr: errors.New("init failed")} },
-			"start-fail": func() types.Datasource { return &fakeDatasource{startErr: errors.New("start failed")} },
-		},
-	}
-	items := config.DatasourcesConfig{
-		{Id: "duplicate", Plugin: "source", DatasourceId: "good"},
-		{Id: "duplicate", Plugin: "source", DatasourceId: "good"},
-		{Id: "init-fail", Plugin: "source", DatasourceId: "init-fail"},
-		{Id: "start-fail", Plugin: "source", DatasourceId: "start-fail"},
-		{Id: "skip", Plugin: "missing", DatasourceId: "good"},
+func TestWireDatasourcesRejectsIncompatibleExplicitBinding(t *testing.T) {
+	board := &fakeBoard{dsType: "type-a"}
+	boards := []BoardEntry{{Board: board, Config: config.BoardConfig{Datasource: "wrong"}}}
+	warnings := 0
+	WireDatasources(boards, map[string]types.Datasource{"wrong": &fakeDatasource{dsType: "type-b"}}, func() { warnings++ })
+	if boards[0].Datasource != nil || warnings != 1 {
+		t.Fatal("incompatible explicit datasource was accepted")
 	}
 	completed := 0
-	done := func() { completed++ }
-
-	loaded := LoadDatasources(PluginData{ById: PluginMap{"source": plugin}}, items, nil, done)
-	if completed != 3 {
-		t.Fatalf("after initialization, counted %d failed, skipped, or replaced entries, want 3", completed)
+	if initialized := InitBoards(boards, types.BoardDimensions{Width: 64, Height: 32}, nil, func() { completed++ }); len(initialized) != 0 || board.initCalled || completed != 1 {
+		t.Fatal("board with unavailable datasource was initialized")
 	}
-	started := StartDatasources(context.Background(), loaded, nil, done)
-	if completed != len(items) || len(started) != 1 {
-		t.Fatalf("counted %d of %d configured datasources, with %d started (want 1)", completed, len(items), len(started))
+}
+
+func TestWireDatasourcesDoesNotSupplyUnneededDatasource(t *testing.T) {
+	board := &fakeBoard{}
+	boards := []BoardEntry{{Board: board, Config: config.BoardConfig{Datasource: "source"}}}
+	warnings := 0
+	WireDatasources(boards, map[string]types.Datasource{"source": &fakeDatasource{dsType: "type-a"}}, func() { warnings++ })
+	if boards[0].Datasource != nil || !boards[0].Unavailable || warnings != 1 {
+		t.Fatal("board without a datasource requirement accepted an explicit binding")
+	}
+}
+
+func TestAutomaticBindingUsesAllConfiguredInstances(t *testing.T) {
+	one, two := &fakeDatasource{dsType: "type-a"}, &fakeDatasource{dsType: "type-a"}
+	board := &fakeBoard{dsType: "type-a"}
+	boards := []BoardEntry{{Board: board}}
+	warnings := 0
+	WireDatasourcesWithCatalog(boards, config.DatasourcesConfig{{Id: "one"}, {Id: "two"}}, map[string]types.Datasource{"one": one, "two": two}, map[string]types.Datasource{"one": one}, func() { warnings++ })
+	if boards[0].Datasource != nil || !boards[0].Unavailable || warnings != 1 {
+		t.Fatal("automatically rebound to the only ready source")
+	}
+}
+
+func TestUnknownSourceTypePreventsOnlyAutomaticBinding(t *testing.T) {
+	source := &fakeDatasource{dsType: "type-a"}
+	boards := []BoardEntry{{Board: &fakeBoard{dsType: "type-a"}}, {Board: &fakeBoard{dsType: "type-a"}, Config: config.BoardConfig{Datasource: "one"}}}
+	warnings := 0
+	WireDatasourcesWithCatalog(boards, config.DatasourcesConfig{{Id: "one"}, {Id: "failed"}}, map[string]types.Datasource{"one": source}, map[string]types.Datasource{"one": source}, func() { warnings++ })
+	if !boards[0].Unavailable || boards[1].Datasource != source || warnings != 1 {
+		t.Fatal("unknown source type was handled incorrectly")
 	}
 }

@@ -1,5 +1,7 @@
 package scheduler
 
+import udbctx "context"
+
 import (
 	"context"
 	"encoding/json"
@@ -30,9 +32,9 @@ type testAlertBoard struct {
 	events []string
 }
 
-func (*testAlertBoard) Init(json.RawMessage, types.BoardDimensions) error { return nil }
-func (*testAlertBoard) AlertType() string                                 { return testAlertType }
-func (b *testAlertBoard) PrepareAlert(event types.AlertEvent) (types.AlertRenderer, error) {
+func (*testAlertBoard) Init(udbctx.Context, json.RawMessage, types.BoardDimensions) error { return nil }
+func (*testAlertBoard) AlertType() string                                                 { return testAlertType }
+func (b *testAlertBoard) PrepareAlert(_ udbctx.Context, event types.AlertEvent) (types.AlertRenderer, error) {
 	b.events = append(b.events, string(event.Payload))
 	return b.render, nil
 }
@@ -74,7 +76,7 @@ func TestAlertsInterruptUnlimitedVisitAndResumeAtNextEntry(t *testing.T) {
 		)}
 		queue, source := testAlertQueue(board)
 		firstNormal := &fakeDynamicBoard{frameDuration: time.Hour}
-		secondNormal := &fakeAnimatedBoard{frames: types.Animation{{Img: next, Duration: time.Hour}}}
+		secondNormal := &fakeSequenceBoard{frames: types.Animation{{Img: next, Duration: time.Hour}}}
 		ctx, cancel := context.WithCancel(context.Background())
 		defer cancel()
 		go func() {
@@ -158,7 +160,7 @@ func TestAlertInterruptsOverrideAndRefreshesFactsBeforeResuming(t *testing.T) {
 		overrideFrame := image.NewGray(image.Rect(0, 0, 1, 1))
 		d := &alertTestDisplay{labels: map[image.Image]string{blankImg: "normal", alertFrame: "alert", overrideFrame: "override"}}
 		normal := makeEntry(&fakeDynamicBoard{frameDuration: time.Hour}, 0)
-		override := makeEntry(&fakeAnimatedBoard{frames: types.Animation{{Img: overrideFrame, Duration: time.Hour}}}, 60)
+		override := makeEntry(&fakeSequenceBoard{frames: types.Animation{{Img: overrideFrame, Duration: time.Hour}}}, 60)
 		normal.Config.ID, override.Config.ID = "normal", "override"
 		factSource := &factDatasource{}
 		factSource.setFact("away", types.SchedulingFact{Value: true, ValidUntil: start.Add(2 * time.Second)})

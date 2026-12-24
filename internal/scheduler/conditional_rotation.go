@@ -157,6 +157,10 @@ func (r *boardRotation) runPlan(ctx context.Context, boards []plugins.BoardEntry
 		switch {
 		case pinned:
 			entry = boards[intent.board]
+			if entry.Health().Disabled() {
+				r.playback.releaseFailedPin()
+				continue
+			}
 			r.playback.recordSelection(sourcePin, -1)
 		case overridesSelection.active:
 			currentOverride, entry = overridesSelection.next(lastOverride)
@@ -190,9 +194,10 @@ func (r *boardRotation) runPlan(ctx context.Context, boards []plugins.BoardEntry
 		}
 
 		visit, cancel := context.WithCancel(ctx)
+		indefinite := pinned || ((currentOverride >= 0 || currentEntry >= 0) && entry.Config.EffectiveDurationSeconds() == 0)
 		r.checkVisit = func() bool {
 			now := time.Now()
-			if r.reload.rotationPending() || r.power.isOff(now) {
+			if (r.reload.rotationPending() && (indefinite || (currentOverride < 0 && currentEntry < 0))) || r.power.isOff(now) {
 				cancel()
 				return false
 			}
@@ -218,8 +223,9 @@ func (r *boardRotation) runPlan(ctx context.Context, boards []plugins.BoardEntry
 			}
 			return valid
 		}
+		var outcome visitOutcome
 		if pinned {
-			r.renderBoardVisit(visit, entry, 0, true)
+			outcome = r.renderBoardVisit(visit, entry, 0, true)
 		} else if currentOverride < 0 && currentEntry < 0 {
 			if r.blank == nil {
 				r.blank = image.NewGray(image.Rect(0, 0, 1, 1))
@@ -228,7 +234,13 @@ func (r *boardRotation) runPlan(ctx context.Context, boards []plugins.BoardEntry
 			draw()
 			r.holdFrame(visit, nil, nil, draw)
 		} else {
-			r.runBoard(visit, entry)
+			outcome = r.runBoard(visit, entry)
+		}
+		if outcome == visitFailed {
+			if pinned {
+				r.playback.releaseFailedPin()
+			}
+			nextCheck, evaluatedAt = time.Time{}, time.Time{}
 		}
 		cancel()
 		r.checkVisit = nil

@@ -71,3 +71,21 @@ func TestStartupConfiguresAndCountsOnlyReferencedPlugins(t *testing.T) {
 		t.Fatalf("loaded plugins = %v, want the three successfully configured plugins", loaded.ById)
 	}
 }
+
+func TestLoadPluginsRejectsConflictingAndEmptyIDs(t *testing.T) {
+	first := &recordingPlugin{id: "shared"}
+	second := &recordingPlugin{id: "shared"}
+	empty := &recordingPlugin{}
+	distinct := &recordingPlugin{id: "Shared"}
+	var warnings, completed int
+	loaded := LoadPlugins(PluginList{first, second, empty, distinct}, nil, func() { warnings++ }, func() { completed++ })
+	if warnings != 3 || completed != 4 {
+		t.Fatalf("got %d warnings and %d completed", warnings, completed)
+	}
+	if len(first.configs) != 0 || len(second.configs) != 0 || len(empty.configs) != 0 {
+		t.Fatal("invalid plugin was configured")
+	}
+	if len(distinct.configs) != 1 || len(loaded.ById) != 1 || loaded.ById["Shared"] != distinct {
+		t.Fatal("unaffected plugin was not configured")
+	}
+}

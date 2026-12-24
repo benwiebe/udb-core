@@ -67,9 +67,19 @@ func LoadPlugins(selected PluginList, pluginsConfig config.PluginsConfig, report
 
 	pluginList := make(PluginList, 0, len(selected))
 	pluginMap := make(PluginMap, len(selected))
+	idCounts := make(map[string]int, len(selected))
+	for _, plg := range selected {
+		idCounts[plg.GetId()]++
+	}
 
 	for _, plg := range selected {
 		id := plg.GetId()
+		if id == "" || idCounts[id] != 1 {
+			slog.Error("plugin ID is empty or conflicts with another selected plugin", "plugin", id)
+			report.notify()
+			done.report()
+			continue
+		}
 
 		var cfg types.PluginConfig // nil RawMessage — safe for plugins needing no config
 		if pc, ok := configByID[id]; ok {

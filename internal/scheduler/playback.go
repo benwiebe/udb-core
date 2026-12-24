@@ -87,6 +87,7 @@ type PlaybackController struct {
 	changed chan struct{}
 	intent  playbackIntent
 	view    PlaybackStatus
+	boards  []plugins.BoardEntry
 }
 
 func NewPlaybackController() *PlaybackController {
@@ -179,6 +180,19 @@ func (p *PlaybackController) notify() {
 	}
 }
 
+func (p *PlaybackController) releaseFailedPin() {
+	if p == nil {
+		return
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.intent.mode == PlaybackPin {
+		p.intent = playbackIntent{}
+		p.view.Notice = "The pinned board failed; automatic playback resumed."
+		p.notify()
+	}
+}
+
 func (p *PlaybackController) current(now time.Time) playbackIntent {
 	if p == nil {
 		return playbackIntent{}
@@ -208,8 +222,19 @@ func (p *PlaybackController) setPlan(boards []plugins.BoardEntry, playlists *Pla
 	}
 	switch p.intent.mode {
 	case PlaybackPin:
-		id := p.view.Boards[p.intent.board].ID
-		index := slices.IndexFunc(options, func(board PlaybackBoard) bool { return id != "" && board.ID == id })
+		index := -1
+		if p.intent.board >= 0 && p.intent.board < len(p.boards) {
+			old := p.boards[p.intent.board]
+			index = slices.IndexFunc(boards, func(next plugins.BoardEntry) bool {
+				if old.Config.ID == "" || old.Config.ID != next.Config.ID {
+					return false
+				}
+				if old.Instance != nil || next.Instance != nil {
+					return old.Instance == next.Instance
+				}
+				return samePluginInstance(old.Board, next.Board)
+			})
+		}
 		if index < 0 {
 			p.intent = playbackIntent{}
 		} else {
@@ -221,6 +246,7 @@ func (p *PlaybackController) setPlan(boards []plugins.BoardEntry, playlists *Pla
 		}
 	}
 	p.view.Boards = options
+	p.boards = slices.Clone(boards)
 	p.view.Playlists = nil
 }
 

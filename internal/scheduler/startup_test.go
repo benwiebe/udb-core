@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"image"
 	"image/color"
+	"reflect"
 	"slices"
 	"sync/atomic"
 	"testing"
@@ -245,6 +246,36 @@ func TestRunWithSplashKeepsProgressColorAfterWarning(t *testing.T) {
 		}
 		if !slices.Equal(d.events, want) {
 			t.Fatalf("got %v, want %v", d.events, want)
+		}
+	})
+}
+
+type degradedCaptureDisplay struct {
+	brightnessTestDisplay
+	frames chan image.Image
+}
+
+func (d *degradedCaptureDisplay) Render(frame image.Image) error { d.frames <- frame; return nil }
+
+func TestRunWithSplashShowsDegradedFallbackWithoutStopping(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		d := &degradedCaptureDisplay{frames: make(chan image.Image, 8)}
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan error, 1)
+		splash := image.NewRGBA(image.Rect(0, 0, 64, 32))
+		go func() {
+			done <- RunWithSplash(ctx, d, nil, func(bool, bool) image.Image { return splash }, nil, nil, func(plugins.StartupErrorReporter) (StartupRotation, error) {
+				return StartupRotation{AllowEmpty: true, Degraded: true}, nil
+			})
+		}()
+		<-d.frames
+		fallback := <-d.frames
+		if !reflect.DeepEqual(fallback, display.StartupDegraded(64, 32)) {
+			t.Fatal("expected degraded fallback")
+		}
+		cancel()
+		if err := <-done; err != nil {
+			t.Fatal(err)
 		}
 	})
 }

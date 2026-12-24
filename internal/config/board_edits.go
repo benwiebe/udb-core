@@ -118,12 +118,12 @@ func (editor *ScheduleEditor) SaveBoards(ctx context.Context, expected string, e
 	if err != nil {
 		return BoardView{}, "", fmt.Errorf("%w: %v", ErrBoardInvalid, err)
 	}
-	if reflect.DeepEqual(current, &next) {
+	if reflect.DeepEqual(current, &next) && boardSourcesUnchanged(edit) {
 		return editor.boardView(current, fields, revision), expected, nil
 	}
 	data, err = updateBoardDocument(data, edit)
 	if err != nil {
-		return BoardView{}, "", err
+		return BoardView{}, "", fmt.Errorf("%w: %v", ErrBoardInvalid, err)
 	}
 	candidate, fields, revision, warning, err := editor.commitEdit(ctx, data, revision, ErrBoardInvalid)
 	if err != nil {
@@ -155,6 +155,25 @@ func (editor *ScheduleEditor) boardView(cfg *RootConfig, fields map[string]any, 
 		view.Overrides = append(view.Overrides, BoardOverrideEdit{&i, rule})
 	}
 	return view
+}
+
+func boardSourcesUnchanged(edit BoardSettings) bool {
+	for i, row := range edit.Boards {
+		if row.Source == nil || *row.Source != i {
+			return false
+		}
+	}
+	for i, row := range edit.AlertBoards {
+		if row.Source == nil || *row.Source != i {
+			return false
+		}
+	}
+	for i, row := range edit.Overrides {
+		if row.Source == nil || *row.Source != i {
+			return false
+		}
+	}
+	return true
 }
 
 func standaloneBoardJSON(raw json.RawMessage) string {
@@ -322,10 +341,39 @@ func updateBoardDocument(data []byte, edit BoardSettings) ([]byte, error) {
 			return nil, err
 		}
 	}
-	rules, err := writeBoardRows(existing.Overrides, edit.Overrides, []string{"board", "priority", "durationSeconds", "when"},
+	rules, err := writeBoardRows(existing.Overrides, edit.Overrides, []string{"board", "priority", "durationSeconds"},
 		func(row BoardOverrideEdit) (*int, any) { return row.Source, row.BoardOverrideConfig })
 	if err != nil {
 		return nil, err
+	}
+	if len(edit.Overrides) != 0 {
+		var rows []map[string]json.RawMessage
+		if err := json.Unmarshal(rules, &rows); err != nil {
+			return nil, err
+		}
+		for i, rule := range edit.Overrides {
+			var previous json.RawMessage
+			if rule.Source != nil {
+				var object map[string]json.RawMessage
+				if err := json.Unmarshal(existing.Overrides[*rule.Source], &object); err != nil {
+					return nil, err
+				}
+				previous = rawField(object, "when")
+			}
+			next, err := json.Marshal(rule.When)
+			if err != nil {
+				return nil, err
+			}
+			condition, err := mergeCondition(previous, next)
+			if err != nil {
+				return nil, fmt.Errorf("override rule %d: %w", i+1, err)
+			}
+			setConfigField(rows[i], "when", condition)
+		}
+		rules, err = json.Marshal(rows)
+		if err != nil {
+			return nil, err
+		}
 	}
 	if boards == nil {
 		boards = json.RawMessage("[]")

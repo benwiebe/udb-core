@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/benwiebe/udb-core/internal/config"
+	"github.com/benwiebe/udb-core/internal/plugins"
 	"github.com/benwiebe/udb-core/internal/scheduler"
 )
 
@@ -62,6 +63,8 @@ func TestPowerOverrideBrowserRequestChecks(t *testing.T) {
 		{"missing origin", testHost, "", "application/json", `{"mode":"sleep"}`, 403},
 		{"plain text", testHost, "http://" + testHost, "text/plain", `{"mode":"sleep"}`, 415},
 		{"trailing payload", testHost, "http://" + testHost, "application/json", `{"mode":"sleep"} {}`, 400},
+		{"duplicate key", testHost, "http://" + testHost, "application/json", `{"mode":"sleep","mode":"wake"}`, 400},
+		{"duplicate case variant", testHost, "http://" + testHost, "application/json", `{"mode":"sleep","Mode":"wake"}`, 400},
 		{"unknown mode", testHost, "http://" + testHost, "application/json", `{"mode":"unknown"}`, 400},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -174,5 +177,94 @@ func TestPlaybackAPIUsesRuntimeStatusAndSameOriginWrites(t *testing.T) {
 		if resp.Code != tc.want {
 			t.Fatalf("request %s returned %d %s, want %d", tc.body, resp.Code, resp.Body, tc.want)
 		}
+	}
+}
+
+func TestConfiguredOriginsRequireMatchingHostAndOrigin(t *testing.T) {
+	settings := config.ManagementConfig{AllowedOrigins: []string{"http://scoreboard.home.arpa:8081", "https://scoreboard.home.arpa"}}
+	for _, tc := range []struct {
+		host, origin string
+		want         int
+	}{
+		{"scoreboard.home.arpa:8081", "http://scoreboard.home.arpa:8081", 200},
+		{"scoreboard.home.arpa", "https://scoreboard.home.arpa", 200},
+		{"scoreboard.home.arpa:8081", "https://scoreboard.home.arpa", 403},
+		{"scoreboard.home.arpa:8081", "http://evil.example:8081", 403},
+		{"evil.example:8081", "http://scoreboard.home.arpa:8081", 421},
+		{testHost, "http://" + testHost, 200},
+		{testHost, "https://scoreboard.home.arpa", 403},
+	} {
+		handler, err := configuredHandler(scheduler.NewPowerController(nil), nil, nil, settings)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req := httptest.NewRequest(http.MethodPut, "http://"+tc.host+"/api/power/override", strings.NewReader(`{"mode":"sleep"}`))
+		req.Header.Set("Origin", tc.origin)
+		req.Header.Set("Content-Type", "application/json")
+		resp := httptest.NewRecorder()
+		handler.ServeHTTP(resp, withDestination(req, testHost))
+		if resp.Code != tc.want {
+			t.Errorf("host=%q origin=%q: got %d, want %d: %s", tc.host, tc.origin, resp.Code, tc.want, resp.Body)
+		}
+	}
+}
+
+func TestBasicAuthCoversUIAndAPI(t *testing.T) {
+	settings := config.ManagementConfig{BasicAuth: &config.ManagementBasicAuth{Username: "operator", Password: "private-value"}}
+	handler, err := configuredHandler(scheduler.NewPowerController(nil), nil, nil, settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{"/", "/api/status", "/api/unknown"} {
+		for _, tc := range []struct {
+			user, password string
+			want           int
+		}{{"", "", 401}, {"operator", "wrong", 401}, {"operator", "private-value", 200}} {
+			req := httptest.NewRequest(http.MethodGet, "http://"+testHost+path, nil)
+			if tc.user != "" {
+				req.SetBasicAuth(tc.user, tc.password)
+			}
+			resp := httptest.NewRecorder()
+			handler.ServeHTTP(resp, withDestination(req, testHost))
+			want := tc.want
+			if path == "/api/unknown" && want == 200 {
+				want = 404
+			}
+			if path == "/" && want == 200 && resp.Code == 404 {
+				want = 404
+			} // UI is absent in unbundled test builds.
+			if resp.Code != want {
+				t.Errorf("%s: got %d, want %d", path, resp.Code, want)
+			}
+			if want == 401 && !strings.HasPrefix(resp.Header().Get("WWW-Authenticate"), "Basic ") {
+				t.Errorf("%s: missing challenge", path)
+			}
+			if strings.Contains(resp.Body.String(), "private-value") || strings.Contains(resp.Body.String(), "operator") {
+				t.Errorf("%s: credential exposed", path)
+			}
+		}
+	}
+	req := httptest.NewRequest(http.MethodPut, "http://"+testHost+"/api/power/override", strings.NewReader(`{"mode":"sleep"}`))
+	req.SetBasicAuth("operator", "private-value")
+	req.Header.Set("Origin", "http://evil.example")
+	req.Header.Set("Content-Type", "application/json")
+	resp := httptest.NewRecorder()
+	handler.ServeHTTP(resp, withDestination(req, testHost))
+	if resp.Code != 403 {
+		t.Fatalf("authentication bypassed origin check: %d", resp.Code)
+	}
+}
+
+func TestStatusIncludesRuntimeWithoutExposingSettings(t *testing.T) {
+	tracker := plugins.NewRuntimeStatus(&config.RootConfig{Datasources: config.DatasourcesConfig{{Id: "feed", Config: json.RawMessage(`{"token":"private-secret"}`)}}})
+	handler, err := configuredHandler(scheduler.NewPowerController(nil), nil, nil, config.ManagementConfig{}, tracker.Snapshot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequest(http.MethodGet, "http://"+testHost+"/api/status", nil)
+	resp := httptest.NewRecorder()
+	handler.ServeHTTP(resp, withDestination(req, testHost))
+	if resp.Code != 200 || !strings.Contains(resp.Body.String(), `"state":"waiting"`) || strings.Contains(resp.Body.String(), "private-secret") {
+		t.Fatalf("unexpected status: %d %s", resp.Code, resp.Body)
 	}
 }

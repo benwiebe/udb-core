@@ -14,20 +14,28 @@ type BoardsConfig = []BoardConfig
 //
 // BoardId represents the ID of the board within the plugin.
 //
-// DurationSeconds is the default visit length in seconds. Zero uses the board type's
-// default behavior.
+// DurationSeconds is the default visit length in seconds. Omission defaults to ten
+// seconds; zero holds the board indefinitely.
 //
 // Config is a JSON object containing the configuration for the board. This varies
 // depending on the type of board.
 //
 // Datasource is the user-defined ID of a datasource from the top-level datasources config.
-// If omitted, UDB will attempt to automatically match a compatible datasource from the
-// same plugin.
+// If omitted, UDB requires exactly one compatible configured datasource. An
+// unknown datasource type makes automatic selection unavailable.
 type BoardConfig struct {
 	ID              string          `json:"id,omitempty"`
 	Plugin          string          `json:"plugin"`
 	BoardId         string          `json:"boardId"`
-	DurationSeconds int             `json:"durationSeconds,omitempty"`
+	DurationSeconds *int            `json:"durationSeconds,omitempty"`
 	Config          json.RawMessage `json:"config,omitempty"`
 	Datasource      string          `json:"datasource,omitempty"`
+}
+
+// EffectiveDurationSeconds returns the configured visit length or the default.
+func (b BoardConfig) EffectiveDurationSeconds() int {
+	if b.DurationSeconds == nil {
+		return 10
+	}
+	return *b.DurationSeconds
 }
