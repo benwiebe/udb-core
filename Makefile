@@ -1,5 +1,5 @@
 OUTPUT    := udb
-REPO_ROOT := $(shell git rev-parse --show-toplevel)
+REPO_ROOT := $(abspath $(dir $(lastword $(MAKEFILE_LIST))))
 LIB_DIR   := $(REPO_ROOT)/build/libs/rpi-rgb-led-matrix
 UNAME_S   := $(shell uname -s)
 

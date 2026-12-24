@@ -1,6 +1,6 @@
 #!/bin/sh
 
-REPO_ROOT=$(git -C "$(dirname "$0")" rev-parse --show-toplevel)
+REPO_ROOT=$(CDPATH= cd -- "$(dirname "$0")/.." && pwd)
 LIB_DIR="$REPO_ROOT/build/libs/rpi-rgb-led-matrix"
 
 set -e
