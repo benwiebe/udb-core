@@ -21,6 +21,8 @@ import (
 
 const (
 	readyTimeout = 20 * time.Second
+	// Allow both 10-second plugin cleanup budgets, plus management and display shutdown.
+	coreShutdownGrace = 40 * time.Second
 )
 
 func main() {
@@ -83,10 +85,10 @@ func runLauncher(ctx context.Context, runAs string) (int, error) {
 	var displayChild *launch.Child
 	defer func() {
 		if displayChild != nil {
-			displayChild.Stop(false)
+			displayChild.Stop()
 		}
 	}()
-	defer coreChild.Stop(true)
+	defer coreChild.Terminate(coreShutdownGrace)
 
 	requested, err := awaitDisplaySelection(ctx, hostSocket)
 	if ctx.Err() != nil {

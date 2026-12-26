@@ -15,17 +15,16 @@ ConfigLoader ──► RootConfig
     DisplayConfig  PluginsConfig  BoardsConfig / DatasourcesConfig
           │          │                    │
           ▼          ▼                    ▼
-      Display    LoadPlugins()     LoadDatasources()
-      (hub75 /   (registry)   └──► StartDatasources()
-       http /                 └──► LoadBoards()
-       stub)                  └──► WireDatasources()
-          │                   └──► InitBoards()
-          │                            │
-          └────────────────────────────┘
-                        │
-                        ▼
-                  Scheduler.Run()
-                  (round-robin loop)
+    Display session   Configure referenced plugins and create instances
+          │                               │
+          │                    Start datasources concurrently
+          │                               │
+          │                    Prepare boards and alert routes
+          │                               │
+          └───────────────────────────────┘
+                          │
+                          ▼
+               Scheduler and display handoff
 ```
 
 ## Components
@@ -76,18 +75,16 @@ Setting `PLUGINS` invokes `scripts/build-with-plugins.sh`, which runs `go get` f
 
 ### Datasource Initialization
 
-`LoadDatasources()` walks the `datasources` config block, looks up the corresponding plugin by ID from the `PluginData` map, retrieves the named datasource instance, and returns a map keyed by the user-defined datasource `id`. These IDs are how boards reference their data source in config.
+The datasource coordinator creates one instance per configured `datasources` ID. Instances initialize and start independently. `Init(ctx, config)` prepares local state, `Start(ctx)` begins background work, and `Ready()` signals that the first usable snapshot has been published. Core waits for required sources within the configured startup deadlines. If only readiness times out, the source keeps running and Core can prepare its dependent boards and enable its scheduling facts when it becomes ready.
 
 ### Board Setup and Wiring
 
-`LoadBoards()` retrieves board instances from their respective plugins. `WireDatasources()` then attaches a datasource to each board using one of two strategies:
+Core resolves a board's datasource binding before it initializes the board. A board that requires no datasource receives `nil`.
 
-1. **Explicit**: the board config specifies a `datasource` ID — the previously-loaded datasource with that ID is used directly.
-2. **Auto-match**: if no datasource ID is given, the core compares `board.GetDatasourceType()` against `datasource.GetType()` across all loaded datasources and picks the one that matches. A warning is logged if zero or multiple matches are found.
+1. **Explicit binding** uses the configured `datasource` ID if it exists and supplies the required type.
+2. **Automatic binding** requires exactly one compatible configured datasource. If a configured source's type is unknown, Core requires an explicit binding.
 
-`StartDatasources()` calls `datasource.Start(ctx)` on each loaded datasource before wiring. Datasources that return an error from `Start()` are removed from the map so they cannot be wired to boards.
-
-`InitBoards()` calls `board.Init(config, datasource, dimensions)` on each board, passing the display dimensions alongside the config and datasource. Boards receive dimensions here so they can pre-compute layout (font sizes, image buffers, etc.) once at startup rather than on every render call. Boards that fail to initialize are dropped with a warning.
+Core calls `board.Init(ctx, config, datasource, dimensions)` once per instance as its dependencies become ready. The dimensions reflect the board's sizing capabilities and Core's scaling policy. The board can precompute its layout and allocate image buffers at that size. Core leaves unavailable boards out of the rotation and reports their status.
 
 ### Scheduler
 
@@ -95,9 +92,8 @@ Setting `PLUGINS` invokes `scripts/build-with-plugins.sh`, which runs `go get` f
 
 | Board Type | Render Strategy |
 |------------|----------------|
-| **Static** | `Render()` called once; result held on display for `durationSeconds` |
-| **Animated** | `Render()` returns a full `[]AnimationFrame`; frames are cycled in order until duration elapses, or played once if `durationSeconds` is 0 |
-| **Dynamic** | `Render(ctx)` is called repeatedly; each call returns one `AnimationFrame` whose `.Duration`, measured from `ctx.Now`, controls when the next frame is rendered; continues until duration elapses |
+| **Static** | `Render(ctx)` returns an image once per visit. Core holds it for the visit. |
+| **Dynamic** | `Render(ctx, timing)` returns one `AnimationFrame` at a time. The frame's duration, measured from `timing.Now`, determines when Core calls again. |
 
 Dynamic boards receive a `RenderContext` with the frame time (`Now`), the time since the visit began (`Elapsed`), and the configured slot length (`SlotDuration`, zero if unlimited). Boards use it for visit-relative behaviour without tracking scheduler state themselves; the scheduler remains the only component that decides which board is on screen and for how long.
 
@@ -107,7 +103,7 @@ The scheduler accepts rotation and power changes from the same save together. Ro
 
 For dynamic boards, the scheduler also listens on the datasource's `DataChanged()` channel. If the datasource signals a change, the board is re-rendered immediately rather than waiting for the frame timer to expire. Datasources that return `nil` from `DataChanged()` opt out of this — a nil channel blocks forever in a `select`, which is the correct no-op.
 
-The scheduler respects context cancellation — when `SIGINT` or `SIGTERM` is received, the context is cancelled and the loop exits cleanly, allowing `Display.CloseDisplay()` to release hardware resources.
+On `SIGINT` or `SIGTERM`, Core cancels the current visit and waits for the renderer to return. It then retires board instances, stops datasources, and closes the display session. Board and datasource cleanup each have a ten-second wait budget.
 
 The display loop, alert admission, and sleep-aware datasources share one effective power policy. When that policy calls for sleep, the scheduler cancels the active rotation and waits for the active render to return before sleeping the display. It starts the selected rotation on wake. HUB75 closes its native matrix during sleep and opens a new matrix on wake. Datasources keep their normal process lifetime.
 
@@ -128,19 +124,19 @@ type Display interface {
 }
 ```
 
-Implementations are registered at init time via build tags and a registry map, so the correct implementation is selected based on the `type` field in config (defaulting to `hub75` on Linux, `stub` elsewhere).
+The display worker builds its registry at startup and opens the backend selected by Core. The default is `hub75` on Linux and `stub` on macOS.
 
 | Type | Platform | Description |
 |------|----------|-------------|
-| `hub75` | Linux only | Real hardware via `tfk1410/go-rpi-rgb-led-matrix` CGo binding |
-| `http` | Any | MJPEG stream at `http://localhost:8080`; useful for dev |
-| `stub` | Any | No-op; logs render calls to stdout |
+| `hub75` | Linux with cgo | Drives a HUB75 panel through the C API of the pinned `rpi-rgb-led-matrix` library. |
+| `http` | Linux and macOS | Streams PNG frames at `http://localhost:8080`. |
+| `stub` | Linux and macOS | Accepts frames and logs render calls at debug level. |
 
 ## Plugin Contract
 
 Plugins are the extension point. The full interface contract is defined in `udb-plugin-library`. See [PLUGIN_AUTHORING.md](PLUGIN_AUTHORING.md) for a guide to writing one.
 
-Regular boards use namespaced type strings of the form `"author/plugin-name/type-name"` for datasource auto-matching. A board declares the type it needs via `GetDatasourceType()`, and a datasource declares the type it provides via `GetType()`. Boards that depend on data should validate the datasource passed to `Init()`, since an explicit config binding is passed directly. Alert boards declare an event type, and Core checks it against the selected datasource's advertised types during startup.
+Regular boards use namespaced type strings of the form `"author/plugin-name/type-name"` for datasource binding. A board declares the type it needs via `GetDatasourceType()`, and a datasource declares the type it provides via `GetType()`. Board implementations can validate the datasource in `Init()` before using a plugin-specific data model. Alert boards declare an event type, and Core checks it against the selected datasource's advertised types when preparing the route.
 
 ## Data Flow at Runtime
 
@@ -160,16 +156,14 @@ select plugins referenced by configured datasources, boards, and alert boards
 LoadPlugins() calls Configure() on each selected plugin
     │
     ▼
-datasource.Start(ctx)          ← datasource launches its background fetch goroutine here;
-    │                            goroutine exits when ctx is cancelled (SIGINT / SIGTERM)
+datasource.Init(ctx, config) → datasource.Start(lifetime)
     │
-    ├── (periodic) fetch from network / file / etc. → cache internally
+    ├── publish usable snapshot → close Ready()
     │
-    └── (optional) signal datasource.DataChanged()  ← triggers immediate re-render
-            │
-            ▼
-board.Init(config, datasource, dimensions)  ← board pre-computes layout (font sizes,
-    │                                          image buffers) using the display dimensions
+    └── on later updates, optionally signal DataChanged()
+    │
+    ▼
+board.Init(ctx, config, datasource, dimensions)  ← prepare layout at the selected size
     ▼
 ── render loop ──────────────────────────────────────────────────────
     │
@@ -177,18 +171,17 @@ board.Init(config, datasource, dimensions)  ← board pre-computes layout (font 
 datasource.GetData()  ◄── called by board inside Render(); must return cached value instantly
     │
     ▼
-board.Render(ctx)          ← dynamic boards get frame time + slot timing; layout comes from Init()
+board.Render              ← dynamic boards receive frame time and slot timing
     │  constructs image.Image from cached data
     ▼
-display.Render(img)
-    │  pushes pixels to hardware / HTTP stream / stdout
+Core validates and scales the frame, then sends it to the display worker
     ▼
-LED panel / browser / log
+LED panel / browser preview / stub
 ```
 
 The scheduler shows startup progress at the current brightness until it can hand off to the first board. The total includes one item per selected registered plugin and one per configured datasource, board, or alert board. Several components can share a plugin and its single progress item. The count advances as Core processes each item, including failures and skips. The display stays blank during scheduled off-hours while initialization continues. Once the display worker opens, Core starts the management listener in parallel with this sequence. A management startup failure is logged independently of display progress.
 
-Recoverable startup errors turn the progress bar yellow and replace **LOADING** with **ERROR** for two seconds. The count continues advancing and the bar stays yellow until the first board takes over. A fatal startup error such as an invalid playlist or no usable boards displays a red **ERROR / STOPPING** notice and exits with a failure status after three seconds. Startup errors detected before the display opens are reported in the logs.
+Recoverable startup errors turn the progress bar yellow and replace **LOADING** with **ERROR** for two seconds. The count continues advancing and the bar stays yellow until startup hands off to the scheduler. If configured boards are unavailable, Core can show a degraded fallback while keeping management and config reload available. A fatal startup error such as an invalid playlist displays a red **ERROR / STOPPING** notice during active hours and exits with a failure status after three seconds. Startup errors detected before the display opens are reported in the logs.
 
 Datasources are responsible for their own background fetch loop, started in `Start()`. `GetData()` must return a cached value immediately — it is called on the render path and must never block on I/O.
 

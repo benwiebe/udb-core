@@ -18,6 +18,9 @@ type RotationPlan struct {
 	boards        []plugins.BoardEntry
 	alerts        []plugins.AlertBoardEntry
 	managesBoards bool
+	// Datasource IDs identify fixed instances for the lifetime of Core. The
+	// order is the slot assigned to each provider in the compiled conditions.
+	providerIDs []string
 }
 
 func (p RotationPlan) Matches(scheduling config.SchedulingConfig) bool {
@@ -26,6 +29,7 @@ func (p RotationPlan) Matches(scheduling config.SchedulingConfig) bool {
 
 func (p RotationPlan) equivalent(other RotationPlan) bool {
 	return p.Matches(other.config) && p.managesBoards == other.managesBoards &&
+		slices.Equal(p.providerIDs, other.providerIDs) &&
 		(!p.managesBoards || (slices.EqualFunc(p.boards, other.boards, sameBoard) &&
 			slices.EqualFunc(p.alerts, other.alerts, sameAlertBinding)))
 }

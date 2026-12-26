@@ -38,9 +38,10 @@ const (
 )
 
 type schedulingSources struct {
-	catalog   map[string]schedulingSourceInfo
-	resolved  map[string]schedulingSource
-	providers []types.SchedulingDatasource
+	catalog     map[string]schedulingSourceInfo
+	resolved    map[string]schedulingSource
+	providers   []types.SchedulingDatasource
+	providerIDs []string
 }
 
 type schedulingSourceInfo struct {
@@ -105,6 +106,7 @@ func (s *schedulingSources) resolve(id string) (schedulingSource, error) {
 	if info.started != nil {
 		source.index = len(s.providers)
 		s.providers = append(s.providers, info.started)
+		s.providerIDs = append(s.providerIDs, id)
 	}
 	s.resolved[id] = source
 	return source, nil

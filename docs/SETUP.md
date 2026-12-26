@@ -82,7 +82,12 @@ Set `display.type` to `stub` and `management.listen` to `127.0.0.1:8081` in your
 
 ### Custom plugin builds
 
-Set `PLUGINS` to the list of Go modules to include in a custom build. The build regenerates `plugin_imports.go` and can update `go.mod` and `go.sum`. To build with Temporal only, run `GOWORK=off make build PLUGINS=github.com/benwiebe/udb-plugin-temporal@v1.1.0`.
+Set `PLUGINS` to the list of Go modules to include in a custom build. The build regenerates `plugin_imports.go` and can update `go.mod` and `go.sum`. For a standalone build from a v1 release checkout, choose plugin versions compatible with the library pinned in that checkout. The commands below build with just the Temporal version pinned in the same `go.mod`.
+
+```sh
+temporal_version=$(GOWORK=off go list -m -f '{{.Version}}' github.com/benwiebe/udb-plugin-temporal)
+GOWORK=off make build PLUGINS="github.com/benwiebe/udb-plugin-temporal@$temporal_version"
+```
 
 ## Wiring
 
@@ -125,6 +130,7 @@ Type=simple
 WorkingDirectory=/home/pi/udb-config
 ExecStart=/opt/udb/udb --run-as pi
 KillMode=mixed
+TimeoutStopSec=60s
 Restart=on-failure
 RestartSec=5
 

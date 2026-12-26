@@ -1,0 +1,42 @@
+{
+  "display": {"type": "hub75", "width": 64, "height": 32, "brightness": 50, "gpio_mapping": "adafruit-hat"},
+  "management": {"enabled": true, "listen": "127.0.0.1:8081"},
+  "startup": {"timeoutSeconds": 30, "datasourceTimeoutSeconds": 10},
+  "rendering": {"scaling": "both"},
+  "scheduling": {
+    "playlists": [{"id":"benchmark", "boards":[{"board":"clock"},{"board":"hockey"},{"board":"aircraft"},{"board":"rainbow"},{"board":"clock2"},{"board":"hockey2"},{"board":"gradient"},{"board":"text"},{"board":"date"},{"board":"colour"},{"board":"digital"}]}],
+    "default_playlist": "benchmark",
+    "board_overrides": [{"board":"aircraft", "priority":5, "durationSeconds":5, "when":{"datasource":"aircraft", "field":"nearest_distance_km", "lte":5}}]
+  },
+  "power_management": {"off_hours": [], "brightness_schedule": []},
+  "datasources": [
+    {"id":"time1", "plugin":"udb-plugin-temporal", "datasourceId":"current-time"},
+    {"id":"time2", "plugin":"udb-plugin-temporal", "datasourceId":"current-time"},
+    {"id":"game1", "plugin":"hockey-plugin", "datasourceId":"game-demo", "config":{"team":"OTT", "scenario":"live"}},
+    {"id":"game2", "plugin":"hockey-plugin", "datasourceId":"game-demo", "config":{"team":"VAN", "scenario":"powerplay"}},
+    {"id":"aircraft", "plugin":"udb-plugin-flights", "datasourceId":"readsb", "config":{"url":"http://127.0.0.1:18080/data/aircraft.json", "poll_interval":"1s", "flyover_alerts":{"radius_km":5}}},
+    {"id":"hockey-events", "plugin":"v1-benchmark", "datasourceId":"hockey-events", "config":{"url":"http://127.0.0.1:18080/events"}},
+    {"id":"tick1", "plugin":"udb-plugin-samples", "datasourceId":"interval-alert", "config":{"interval":"10m"}},
+    {"id":"tick2", "plugin":"udb-plugin-samples", "datasourceId":"interval-alert", "config":{"interval":"11m"}}
+  ],
+  "boards": [
+    {"id":"clock", "plugin":"udb-plugin-temporal", "boardId":"clock-date", "datasource":"time1", "durationSeconds":5},
+    {"id":"hockey", "plugin":"hockey-plugin", "boardId":"scoreboard", "datasource":"game1", "durationSeconds":5},
+    {"id":"aircraft", "plugin":"udb-plugin-flights", "boardId":"nearest-aircraft", "datasource":"aircraft", "durationSeconds":5},
+    {"id":"rainbow", "plugin":"udb-plugin-samples", "boardId":"rainbow", "durationSeconds":5},
+    {"id":"clock2", "plugin":"udb-plugin-temporal", "boardId":"clock-date", "datasource":"time2", "durationSeconds":5},
+    {"id":"hockey2", "plugin":"hockey-plugin", "boardId":"vintage-scoreboard", "datasource":"game2", "durationSeconds":5},
+    {"id":"gradient", "plugin":"udb-plugin-samples", "boardId":"gradient", "durationSeconds":5},
+    {"id":"text", "plugin":"udb-plugin-samples", "boardId":"scrolling-text", "durationSeconds":5, "config":{"text":"UDB benchmark"}},
+    {"id":"date", "plugin":"udb-plugin-temporal", "boardId":"date", "datasource":"time1", "durationSeconds":5},
+    {"id":"colour", "plugin":"udb-plugin-samples", "boardId":"single-colour", "durationSeconds":5, "config":{"colour":"#123456"}},
+    {"id":"digital", "plugin":"udb-plugin-temporal", "boardId":"digital-clock", "datasource":"time2", "durationSeconds":5}
+  ],
+  "alert_boards": [
+    {"plugin":"hockey-plugin", "boardId":"goal-alert", "datasource":"hockey-events"},
+    {"plugin":"hockey-plugin", "boardId":"penalty-alert", "datasource":"hockey-events"},
+    {"plugin":"udb-plugin-flights", "boardId":"flyover", "datasource":"aircraft"},
+    {"plugin":"udb-plugin-samples", "boardId":"interval-alert", "datasource":"tick1"},
+    {"plugin":"udb-plugin-samples", "boardId":"interval-alert", "datasource":"tick2"}
+  ]
+}

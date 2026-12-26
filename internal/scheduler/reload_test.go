@@ -2,6 +2,7 @@ package scheduler
 
 import (
 	"context"
+	"encoding/json"
 	"image"
 	"slices"
 	"testing"
@@ -217,6 +218,50 @@ func TestReloadReplacesFallbackWithoutScheduleChange(t *testing.T) {
 		want := []displayEvent{{"old", start}, {"new", start.Add(time.Second)}}
 		if !slices.Equal(d.events, want) {
 			t.Fatalf("frames %v, want %v", d.events, want)
+		}
+	})
+}
+
+func TestReloadAppliesRecoveredSchedulingProviderWithSameBoards(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		readyFrame := image.NewGray(image.Rect(0, 0, 1, 1))
+		d := &alertTestDisplay{labels: map[image.Image]string{blankImg: "fallback", readyFrame: "override"}}
+		boards := []plugins.BoardEntry{
+			makeEntry(&fakeDynamicBoard{frameDuration: time.Hour}, 0),
+			makeEntry(&fakeSequenceBoard{frames: types.Animation{{Img: readyFrame, Duration: time.Hour}}}, 60),
+		}
+		boards[0].Config.ID, boards[1].Config.ID = "fallback", "override"
+		settings := config.SchedulingConfig{BoardOverrides: []config.BoardOverrideConfig{{
+			Board: "override",
+			When:  config.ConditionConfig{Datasource: "feed", Field: "away", Equals: json.RawMessage(`true`)},
+		}}}
+		feed := &factDatasource{}
+		feed.setFact("away", types.SchedulingFact{Value: true, ValidUntil: time.Now().Add(time.Minute)})
+		configured := config.DatasourcesConfig{{Id: "feed"}}
+		loaded := map[string]types.Datasource{"feed": feed}
+		compile := func(started map[string]types.Datasource) RotationPlan {
+			t.Helper()
+			compiler := NewRuntimeScheduleCompiler(configured, loaded, started)
+			plan, err := compiler.CompileRotation(settings, playlistBoardConfigs(boards), boards, nil, false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return plan
+		}
+		initial, recovered := compile(nil), compile(loaded)
+		updates := NewScheduleUpdates()
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		go func() {
+			r := boardRotation{display: d, reload: &rotationReload{updates: updates, current: &initial}}
+			r.run(ctx, nil, nil, nil)
+		}()
+		synctest.Wait()
+		applied := false
+		updates.Submit(SchedulePlan{Rotation: recovered}, func() { applied = true })
+		synctest.Wait()
+		if !applied || len(d.events) != 2 || d.events[0].name != "fallback" || d.events[1].name != "override" {
+			t.Fatalf("applied = %t, display events = %v, want a handoff from fallback to override", applied, d.events)
 		}
 	})
 }

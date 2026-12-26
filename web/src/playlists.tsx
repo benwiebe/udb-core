@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
-import { Disclosure, ExpandControls, revealInvalid, useDraftGuard } from './editor-ui'
+import { Disclosure, ExpandControls, revealInvalid, useUnsavedChangesWarning } from './editor-ui'
 
 type BoardOption = { id: string; name: string; durationSeconds: number }
 type Visit = { source?: number; conditional?: boolean; board: string; durationSeconds?: number }
@@ -43,7 +43,7 @@ async function readView(response: Response): Promise<{ view: View; revision: str
   return { view: await response.json(), revision: response.headers.get('ETag') ?? '' }
 }
 
-export function PlaylistEditor() {
+export function PlaylistEditor({ active }: { active: boolean }) {
   const [view, setView] = useState<View>()
   const [draft, setDraft] = useState<Draft>()
   const [revision, setRevision] = useState('')
@@ -77,7 +77,7 @@ export function PlaylistEditor() {
   }, [])
 
   useEffect(() => {
-    if (!revision || saving || loading) return
+    if (!active || !revision || saving || loading) return
     let stopped = false
     let timer: number
     const abort = new AbortController()
@@ -113,7 +113,7 @@ export function PlaylistEditor() {
       window.clearTimeout(timer)
       abort.abort()
     }
-  }, [revision, saving, loading])
+  }, [active, revision, saving, loading])
 
   async function reload() {
     if (dirty && !window.confirm('Reloading discards unsaved changes. Continue?')) return
@@ -127,15 +127,16 @@ export function PlaylistEditor() {
     } finally { setLoading(false) }
   }
 
-  async function save(event: FormEvent) {
+  async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (!draft || saving || external || view?.restartFields?.length) return
     const invalid = draft.playlists.find(playlist => !playlist.id.trim() || playlist.windows.some(window => !window.start || !window.end))
     if (invalid) {
+      const form = event.currentTarget
       setSelected(invalid.key)
       setError(`Check the name and weekly windows for ${invalid.id || 'the untitled playlist'}.`)
       requestAnimationFrame(() => {
-        const field = document.querySelector<HTMLInputElement>('.editor input:invalid')
+        const field = form.querySelector<HTMLInputElement>('input:invalid')
         field?.closest('details')?.setAttribute('open', '')
         field?.focus()
       })
@@ -160,7 +161,7 @@ export function PlaylistEditor() {
 
   const current = draft?.playlists.find(playlist => playlist.key === selected)
   const dirty = draft !== undefined && JSON.stringify(settingsFrom(draft)) !== baseline
-  useDraftGuard(dirty)
+  useUnsavedChangesWarning(dirty)
   const boardOptions = view?.boards ?? []
   const needsRestart = view?.restartFields?.length ? view.restartFields.join(', ') : ''
 

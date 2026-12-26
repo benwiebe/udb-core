@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import type { FormEvent, ReactNode } from 'react'
-import { Disclosure, ExpandControls, revealInvalid, useDraftGuard } from './editor-ui'
+import { Disclosure, ExpandControls, revealInvalid, useUnsavedChangesWarning } from './editor-ui'
 
 type BoardType = { plugin: string; boardId: string; name?: string; datasourceType?: string; eventType?: string }
 type Field = { description?: string; numeric?: boolean; enumValues?: string[]; unit?: string }
@@ -61,7 +61,7 @@ async function readView(response: Response): Promise<{ view: View; revision: str
   return { view: await response.json(), revision: response.headers.get('ETag') ?? '' }
 }
 
-export function BoardsEditor() {
+export function BoardsEditor({ active }: { active: boolean }) {
   const [view, setView] = useState<View>()
   const [draft, setDraft] = useState<Draft>()
   const [revision, setRevision] = useState('')
@@ -94,7 +94,7 @@ export function BoardsEditor() {
   }, [])
 
   useEffect(() => {
-    if (!revision || saving || loading) return
+    if (!active || !revision || saving || loading) return
     let stopped = false
     let timer: number
     const abort = new AbortController()
@@ -134,7 +134,7 @@ export function BoardsEditor() {
       window.clearTimeout(timer)
       abort.abort()
     }
-  }, [revision, saving, loading])
+  }, [active, revision, saving, loading])
 
   async function reload() {
     if (dirty && !window.confirm('Reloading discards unsaved changes. Continue?')) return
@@ -191,7 +191,7 @@ export function BoardsEditor() {
   }
 
   const dirty = draft !== undefined && JSON.stringify(draft) !== baseline
-  useDraftGuard(dirty)
+  useUnsavedChangesWarning(dirty)
   const needsRestart = view?.restartFields?.join(', ')
   const sources = view?.datasources ?? []
   const boards = view?.boardTypes ?? []

@@ -37,7 +37,7 @@ func OpenSession(ctx context.Context, cfg device.Config, bootstrap net.Conn, fat
 	}
 
 	conn.Close()
-	child.Stop(false)
+	child.Stop()
 	if !errors.Is(err, host.ErrNeedsElevation) {
 		return nil, nil, err
 	}
@@ -109,6 +109,6 @@ func superviseWorker(ctx context.Context, child *launch.Child, d Display, name s
 	return func() {
 		close(closing)
 		d.CloseDisplay()
-		child.Stop(false)
+		child.Stop()
 	}
 }

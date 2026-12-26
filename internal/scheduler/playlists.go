@@ -97,6 +97,7 @@ func (c *ScheduleCompiler) compile(scheduling config.SchedulingConfig, configure
 	return RotationPlan{
 		playlists: playlists, overrides: overrides, config: scheduling,
 		boards: initialized, alerts: slices.Clone(alerts), managesBoards: managesBoards,
+		providerIDs: sources.providerIDs,
 	}, nil
 }
 

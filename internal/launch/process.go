@@ -75,16 +75,24 @@ func (c *Child) ExitCode() int {
 	return 1
 }
 
-func (c *Child) Stop(terminate bool) {
+// Terminate signals the child and allows it to finish within grace.
+func (c *Child) Terminate(grace time.Duration) {
+	_ = c.cmd.Process.Signal(syscall.SIGTERM)
+	c.waitOrKill(grace)
+}
+
+// Stop waits for a child whose control connection has already been closed.
+func (c *Child) Stop() {
+	c.waitOrKill(stopTimeout)
+}
+
+func (c *Child) waitOrKill(grace time.Duration) {
 	select {
 	case <-c.done:
 		return
 	default:
 	}
-	if terminate {
-		_ = c.cmd.Process.Signal(syscall.SIGTERM)
-	}
-	timer := time.NewTimer(stopTimeout)
+	timer := time.NewTimer(grace)
 	defer timer.Stop()
 	select {
 	case <-c.done:

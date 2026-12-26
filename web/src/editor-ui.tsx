@@ -1,32 +1,12 @@
 import { useEffect } from 'react'
 import type { FormEvent, ReactNode } from 'react'
 
-export function useDraftGuard(dirty: boolean) {
+export function useUnsavedChangesWarning(dirty: boolean) {
   useEffect(() => {
     if (!dirty) return
     const beforeUnload = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = '' }
-    let approvedHash = ''
-    const navigate = (event: MouseEvent) => {
-      const link = (event.target as Element).closest('a[href]') as HTMLAnchorElement | null
-      if (!link || event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
-      if (link.href === location.href) return
-      if (!window.confirm('Discard unsaved changes?')) event.preventDefault()
-      else if (link.origin === location.origin && link.pathname === location.pathname && link.search === location.search) approvedHash = link.hash
-    }
-    let previousHash = window.location.hash
-    const hashChange = () => {
-      const next = window.location.hash
-      if (next === previousHash) return
-      if (next === approvedHash) { approvedHash = ''; previousHash = next; return }
-      if (!window.confirm('Discard unsaved changes?')) {
-        history.replaceState(null, '', previousHash || '#now')
-        window.dispatchEvent(new HashChangeEvent('hashchange'))
-      } else previousHash = next
-    }
-    window.addEventListener('hashchange', hashChange)
     window.addEventListener('beforeunload', beforeUnload)
-    document.addEventListener('click', navigate)
-    return () => { window.removeEventListener('hashchange', hashChange); window.removeEventListener('beforeunload', beforeUnload); document.removeEventListener('click', navigate) }
+    return () => window.removeEventListener('beforeunload', beforeUnload)
   }, [dirty])
 }
 

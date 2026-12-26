@@ -41,7 +41,11 @@ function PowerGlyph({ off }: { off: boolean }) {
 }
 
 function App() {
-  const [page, setPage] = useState(window.location.hash)
+  const [navigation, setNavigation] = useState(() => {
+    const page = window.location.hash
+    return { page, visitedBoards: page === '#boards', visitedPlaylists: page === '#playlists' }
+  })
+  const { page, visitedBoards, visitedPlaylists } = navigation
   const playlistPage = page === '#playlists'
   const boardsPage = page === '#boards'
   const [status, setStatus] = useState<DisplayStatus>()
@@ -52,7 +56,14 @@ function App() {
   const generation = useRef(0)
 
   useEffect(() => {
-    const navigate = () => setPage(window.location.hash)
+    const navigate = () => {
+      const page = window.location.hash
+      setNavigation(previous => ({
+        page,
+        visitedBoards: previous.visitedBoards || page === '#boards',
+        visitedPlaylists: previous.visitedPlaylists || page === '#playlists',
+      }))
+    }
     window.addEventListener('hashchange', navigate)
     return () => window.removeEventListener('hashchange', navigate)
   }, [])
@@ -130,7 +141,9 @@ function App() {
         <a href="#boards" aria-current={boardsPage ? 'page' : undefined}>Boards</a>
       </nav>
 
-      {boardsPage ? <BoardsEditor /> : playlistPage ? <PlaylistEditor /> : <section aria-labelledby="heading" className="controls">
+      {visitedBoards && <div hidden={!boardsPage}><BoardsEditor active={boardsPage} /></div>}
+      {visitedPlaylists && <div hidden={!playlistPage}><PlaylistEditor active={playlistPage} /></div>}
+      {!boardsPage && !playlistPage && <section aria-labelledby="heading" className="controls">
         <h1 id="heading">Display control</h1>
         <div className="panel">
           <div className="panel-status">
