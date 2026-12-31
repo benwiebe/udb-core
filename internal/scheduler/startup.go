@@ -99,7 +99,7 @@ func RunWithSplash(ctx context.Context, d display.ScheduledDisplay, power *Power
 				r.blank = image.NewGray(splashFrame(false).Bounds())
 				if result.Degraded {
 					size := splashFrame(false).Bounds().Size()
-					r.blank = display.StartupDegraded(size.X, size.Y)
+					r.degraded = display.StartupDegraded(size.X, size.Y)
 				}
 			}
 			r.alerts = result.Alerts

@@ -171,7 +171,7 @@ func (s *PowerSchedule) nextTransition(now, deadline time.Time) time.Time {
 // also lets the schedule catch up when the system clock is corrected.
 func untilNextScheduleCheck(now time.Time) time.Duration {
 	next := now.Truncate(time.Second).Add(time.Duration(60-now.Second()) * time.Second)
-	if _, zoneEnd := now.ZoneBounds(); !zoneEnd.IsZero() && zoneEnd.Before(next) {
+	if _, zoneEnd := now.ZoneBounds(); zoneEnd.After(now) && zoneEnd.Before(next) {
 		next = zoneEnd
 	}
 	return next.Sub(now)

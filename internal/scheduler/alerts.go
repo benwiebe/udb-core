@@ -158,7 +158,7 @@ func (q *AlertQueue) publish(source string, event types.AlertEvent) bool {
 	q.mu.Lock()
 	now := time.Now()
 	targets := q.routes[source][event.Type]
-	if len(targets) == 0 || !q.awake(now) || !now.Before(event.ExpiresAt) {
+	if !hasLiveAlertTarget(targets) || !q.awake(now) || !now.Before(event.ExpiresAt) {
 		q.mu.Unlock()
 		return false
 	}
@@ -181,7 +181,13 @@ func (q *AlertQueue) publish(source string, event types.AlertEvent) bool {
 // expire is called with mu held.
 func (q *AlertQueue) expire(now time.Time) {
 	q.pending = slices.DeleteFunc(q.pending, func(queued queuedAlert) bool {
-		return !now.Before(queued.event.ExpiresAt)
+		return !now.Before(queued.event.ExpiresAt) || !hasLiveAlertTarget(queued.targets)
+	})
+}
+
+func hasLiveAlertTarget(targets []plugins.AlertBoardEntry) bool {
+	return slices.ContainsFunc(targets, func(target plugins.AlertBoardEntry) bool {
+		return !target.Health().Disabled()
 	})
 }
 

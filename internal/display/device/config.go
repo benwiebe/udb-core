@@ -8,5 +8,6 @@ type Config struct {
 	Brightness             int    `json:"brightness,omitempty"`
 	GpioMapping            string `json:"gpio_mapping,omitempty"`
 	Scale                  int    `json:"scale,omitempty"`
+	Listen                 string `json:"listen,omitempty"`
 	DisableHardwarePulsing bool   `json:"disable_hardware_pulsing,omitempty"`
 }

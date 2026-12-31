@@ -4,7 +4,7 @@ set -eu
 prefix=$1
 platform=$2
 repo=$(cd "$(dirname "$0")/.." && pwd)
-output="$repo/build/packages"
+output=${UDB_PACKAGE_DIR:-"$repo/build/packages"}
 mkdir -p "$output"
 stage=$(mktemp -d "$output/.udb.XXXXXX")
 trap 'rm -rf "$stage"' EXIT
@@ -20,6 +20,7 @@ case "$platform" in
         ;;
 esac
 cp "$repo/config.json.example" "$repo/LICENSE" "$stage/files/"
+python3 "$repo/scripts/release-artifacts.py" notices "$prefix" "$platform" "$stage/files/THIRD_PARTY_NOTICES"
 cat > "$stage/files/START_HERE.txt" <<'INSTRUCTIONS'
 Keep the UDB executables together. Start the application with ./udb.
 
@@ -29,7 +30,8 @@ config.json in the current working directory.
 
 For a Pi with HUB75, run sudo ./udb. For browser preview on Linux or macOS,
 set display.type to http, run ./udb as your normal user, and open
-http://localhost:8080. Use Ctrl+C to stop. For systemd and hardware setup see
+http://localhost:8080. Set display.listen to share the unauthenticated preview
+on a specific network address. Use Ctrl+C to stop. For systemd and hardware setup see
 https://github.com/benwiebe/udb-core/blob/main/docs/SETUP.md
 
 Open http://<pi-ip>:8081 to use the management UI on your home network. By
@@ -42,7 +44,7 @@ or an encrypted tunnel on less trusted networks. See docs/SETUP.md online.
 INSTRUCTIONS
 (
     cd "$stage/files"
-    zip -q "../bundle.zip" $files config.json.example LICENSE START_HERE.txt
+    zip -qr "../bundle.zip" $files config.json.example LICENSE START_HERE.txt THIRD_PARTY_NOTICES
 )
 archive="$output/udb-$platform.zip"
 mv "$stage/bundle.zip" "$archive"

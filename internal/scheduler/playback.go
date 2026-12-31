@@ -226,7 +226,7 @@ func (p *PlaybackController) setPlan(boards []plugins.BoardEntry, playlists *Pla
 		if p.intent.board >= 0 && p.intent.board < len(p.boards) {
 			old := p.boards[p.intent.board]
 			index = slices.IndexFunc(boards, func(next plugins.BoardEntry) bool {
-				if old.Config.ID == "" || old.Config.ID != next.Config.ID {
+				if old.Config.ID != next.Config.ID {
 					return false
 				}
 				if old.Instance != nil || next.Instance != nil {

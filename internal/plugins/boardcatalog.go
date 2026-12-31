@@ -6,14 +6,13 @@ import (
 
 	"github.com/benwiebe/udb-core/internal/config"
 	library "github.com/benwiebe/udb-plugin-library"
-	"github.com/benwiebe/udb-plugin-library/types"
 )
 
 func (r *BoardRuntime) Catalog(startup BoardSnapshot) config.BoardCatalog {
 	catalog := config.BoardCatalog{
 		BoardTypes:  []config.BoardTypeOption{},
 		AlertTypes:  []config.AlertTypeOption{},
-		Datasources: []config.BoardDatasourceOption{},
+		Datasources: r.DatasourceOptions(),
 	}
 	type factoryKey struct{ plugin, board string }
 	names := make(map[factoryKey]string)
@@ -63,12 +62,16 @@ func (r *BoardRuntime) Catalog(startup BoardSnapshot) config.BoardCatalog {
 		}
 	}
 
+	return catalog
+}
+
+func (r *BoardRuntime) DatasourceOptions() []config.BoardDatasourceOption {
+	options := make([]config.BoardDatasourceOption, 0, len(r.sources))
 	for _, id := range slices.Sorted(maps.Keys(r.sources)) {
-		source := r.sources[id]
-		option := config.BoardDatasourceOption{ID: id, Type: source.GetType()}
-		option.AlertTypes = r.alerts[id]
-		if provider, ok := source.(types.SchedulingDatasource); ok {
-			fields := provider.SchedulingFields()
+		descriptor := r.catalog[id]
+		option := config.BoardDatasourceOption{ID: id, Type: descriptor.Type, AlertTypes: r.alerts[id]}
+		if descriptor.SupportsScheduling {
+			fields := descriptor.SchedulingFields
 			option.Fields = make(map[string]config.BoardConditionField, len(fields))
 			for name, field := range fields {
 				option.Fields[name] = config.BoardConditionField{
@@ -77,7 +80,7 @@ func (r *BoardRuntime) Catalog(startup BoardSnapshot) config.BoardCatalog {
 				}
 			}
 		}
-		catalog.Datasources = append(catalog.Datasources, option)
+		options = append(options, option)
 	}
-	return catalog
+	return options
 }

@@ -11,6 +11,7 @@ import (
 )
 
 const schedulingFactsInterval = time.Second
+const boardRetryDelay = 250 * time.Millisecond
 
 func (r *boardRotation) runWithConditions(ctx context.Context, boards []plugins.BoardEntry, playlists *PlaylistSchedule, overrides *BoardOverrideSchedule) {
 	if r.alerts != nil {
@@ -126,6 +127,8 @@ func (r *boardRotation) runPlan(ctx context.Context, boards []plugins.BoardEntry
 	}
 
 	var normal *playlist
+	var lastFailed *plugins.BoardHealth
+	var retryAt time.Time
 	nextNormal := 0
 	lastOverride := -1
 
@@ -195,9 +198,11 @@ func (r *boardRotation) runPlan(ctx context.Context, boards []plugins.BoardEntry
 
 		visit, cancel := context.WithCancel(ctx)
 		indefinite := pinned || ((currentOverride >= 0 || currentEntry >= 0) && entry.Config.EffectiveDurationSeconds() == 0)
+		health := entry.Health()
+		retrying := health != nil && health == lastFailed && now.Before(retryAt)
 		r.checkVisit = func() bool {
 			now := time.Now()
-			if (r.reload.rotationPending() && (indefinite || (currentOverride < 0 && currentEntry < 0))) || r.power.isOff(now) {
+			if (r.reload.rotationPending() && (retrying || indefinite || (currentOverride < 0 && currentEntry < 0))) || r.power.isOff(now) {
 				cancel()
 				return false
 			}
@@ -223,20 +228,33 @@ func (r *boardRotation) runPlan(ctx context.Context, boards []plugins.BoardEntry
 			}
 			return valid
 		}
+		if retrying {
+			timer := time.NewTimer(time.Until(retryAt))
+			r.holdFrame(visit, timer.C, nil, func() {})
+			timer.Stop()
+			retrying = false
+		}
 		var outcome visitOutcome
-		if pinned {
+		if visit.Err() != nil {
+			outcome = visitInterrupted
+		} else if pinned {
 			outcome = r.renderBoardVisit(visit, entry, 0, true)
 		} else if currentOverride < 0 && currentEntry < 0 {
 			if r.blank == nil {
 				r.blank = image.NewGray(image.Rect(0, 0, 1, 1))
 			}
-			draw := func() { r.render(visit, r.blank, "") }
+			idle := r.blank
+			if r.degraded != nil && len(boards) == 0 && !r.alerts.HasRoutes() {
+				idle = r.degraded
+			}
+			draw := func() { r.render(visit, idle, "") }
 			draw()
 			r.holdFrame(visit, nil, nil, draw)
 		} else {
 			outcome = r.runBoard(visit, entry)
 		}
 		if outcome == visitFailed {
+			lastFailed, retryAt = health, time.Now().Add(boardRetryDelay)
 			if pinned {
 				r.playback.releaseFailedPin()
 			}

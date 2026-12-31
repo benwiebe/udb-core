@@ -26,8 +26,16 @@ const (
 )
 
 func main() {
-	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer cancel()
+	ctx, cancel := context.WithCancel(context.Background())
+	signals := make(chan os.Signal, 2)
+	signal.Notify(signals, os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
+	force := make(chan struct{})
+	go func() {
+		<-signals
+		cancel()
+		<-signals
+		close(force)
+	}()
 
 	flags := flag.NewFlagSet("udb", flag.ExitOnError)
 	runAs := flags.String("run-as", "", "unprivileged runtime account for a root-started service")
@@ -36,14 +44,14 @@ func main() {
 		flags.Usage()
 		os.Exit(2)
 	}
-	code, err := runLauncher(ctx, *runAs)
+	code, err := runLauncher(ctx, *runAs, force)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "udb:", err)
 	}
 	os.Exit(code)
 }
 
-func runLauncher(ctx context.Context, runAs string) (int, error) {
+func runLauncher(ctx context.Context, runAs string, force <-chan struct{}) (int, error) {
 	id, err := launch.RuntimeIdentity(runAs)
 	if err != nil {
 		return 1, err
@@ -88,7 +96,7 @@ func runLauncher(ctx context.Context, runAs string) (int, error) {
 			displayChild.Stop()
 		}
 	}()
-	defer coreChild.Terminate(coreShutdownGrace)
+	defer coreChild.Terminate(coreShutdownGrace, force)
 
 	requested, err := awaitDisplaySelection(ctx, hostSocket)
 	if ctx.Err() != nil {

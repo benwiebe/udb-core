@@ -495,7 +495,16 @@ func TestDatasourceRecoveryAddsBoardAtSchedulerHandoff(t *testing.T) {
 			t.Fatalf("startup: %+v", got)
 		}
 		plans := scheduler.NewScheduleUpdates()
-		_ = newScheduleEditor(loader, got.runtime, plans, got.rotation.Plan, 100)
+		editor := newScheduleEditor(loader, got.runtime, plans, got.rotation.Plan, 100)
+		view, revision, err := editor.Playlists()
+		if err != nil {
+			t.Fatal(err)
+		}
+		seconds := 7
+		view.Playlists[0].Boards[0].DurationSeconds = &seconds
+		if _, _, err := editor.SavePlaylists(ctx, revision, view.PlaylistSettings); err != nil {
+			t.Fatalf("save playlist while its only board is offline: %v", err)
+		}
 		d := &recoveryDisplay{frames: make(chan image.Image, 8)}
 		splash := image.NewRGBA(image.Rect(0, 0, 64, 32))
 		stopped := make(chan error, 1)
@@ -507,6 +516,10 @@ func TestDatasourceRecoveryAddsBoardAtSchedulerHandoff(t *testing.T) {
 		id := <-got.runtime.sources.Recoveries()
 		if err := got.runtime.recover(id); err != nil {
 			t.Fatal(err)
+		}
+		boardView, _, err := editor.Boards()
+		if err != nil || len(boardView.Datasources) != 1 || boardView.Datasources[0].ID != "feed" {
+			t.Fatalf("datasource catalog after recovery: %+v, %v", boardView.Datasources, err)
 		}
 		synctest.Wait()
 		found := false
@@ -525,6 +538,97 @@ func TestDatasourceRecoveryAddsBoardAtSchedulerHandoff(t *testing.T) {
 		got.runtime.cleanup(context.Background())
 		if source.stopped.Load() != 1 {
 			t.Fatalf("Stop called %d times", source.stopped.Load())
+		}
+	})
+}
+
+func TestEditorListsReadyDatasourceWithoutBoard(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const raw = `{"display":{"width":64,"height":32},"datasources":[{"id":"feed","plugin":"recovery","datasourceId":"source"}]}`
+		path := filepath.Join(t.TempDir(), "config.json")
+		if err := os.WriteFile(path, []byte(raw), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		loader := config.NewConfigLoaderWithPath(path)
+		if err := loader.Load(); err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		plugin := &recoveringPlugin{source: &recoveringSource{ready: make(chan struct{})}}
+		close(plugin.source.ready)
+		rotation, runtime, err := initializeRotation(ctx, loader.GetConfig(), plugins.PluginList{plugin}, nil, nil, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer runtime.cleanup(context.Background())
+		editor := newScheduleEditor(loader, runtime, scheduler.NewScheduleUpdates(), rotation.Plan, 100)
+		if id := <-runtime.sources.Recoveries(); id != "feed" {
+			t.Fatalf("ready datasource notification = %q", id)
+		} else if err := runtime.recover(id); err != nil {
+			t.Fatal(err)
+		}
+		view, _, err := editor.Boards()
+		if err != nil || len(view.Datasources) != 1 || view.Datasources[0].ID != "feed" || view.Datasources[0].Type != plugin.source.GetType() {
+			t.Fatalf("datasource catalog: %+v, %v", view.Datasources, err)
+		}
+	})
+}
+
+func TestEditorSavesBoardDurationWithOfflinePlaylistAndOverrideTarget(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const raw = `{
+			"display":{"width":64,"height":32},
+			"datasources":[
+				{"id":"feed","plugin":"recovery","datasourceId":"source"},
+				{"id":"facts","plugin":"fixture","datasourceId":"source"}
+			],
+			"boards":[
+				{"id":"aircraft","plugin":"recovery","boardId":"board","datasource":"feed","durationSeconds":5},
+				{"id":"clock","plugin":"fixture","boardId":"clock","durationSeconds":10}
+			],
+			"scheduling":{
+				"default_playlist":"main",
+				"playlists":[{"id":"main","boards":[{"board":"aircraft"},{"board":"clock"}]}],
+				"board_overrides":[{"board":"aircraft","when":{"datasource":"facts","field":"active","equals":true}}]
+			}
+		}`
+		path := filepath.Join(t.TempDir(), "config.json")
+		if err := os.WriteFile(path, []byte(raw), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		loader := config.NewConfigLoaderWithPath(path)
+		if err := loader.Load(); err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		clock := &liveBoardFixturePlugin{
+			alertFixturePlugin: &alertFixturePlugin{source: &alertFixtureSource{eventType: fixtureAlertType}},
+			frames:             map[string]image.Image{"clock": image.NewRGBA(image.Rect(0, 0, 64, 32))},
+		}
+		feed := &recoveringPlugin{source: &recoveringSource{ready: make(chan struct{})}}
+		rotation, runtime, err := initializeRotation(ctx, loader.GetConfig(), plugins.PluginList{clock, feed}, nil, nil, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer runtime.cleanup(context.Background())
+		if len(rotation.Boards) != 1 || rotation.Boards[0].Config.ID != "clock" {
+			t.Fatalf("unexpected startup rotation: %+v", rotation.Boards)
+		}
+		editor := newScheduleEditor(loader, runtime, scheduler.NewScheduleUpdates(), rotation.Plan, 100)
+		view, revision, err := editor.Boards()
+		if err != nil {
+			t.Fatal(err)
+		}
+		seconds := 12
+		view.Boards[1].DurationSeconds = &seconds
+		saved, _, err := editor.SaveBoards(ctx, revision, view.BoardSettings)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if saved.Boards[0].ID != "aircraft" || saved.Overrides[0].Board != "aircraft" || saved.Boards[1].EffectiveDurationSeconds() != 12 {
+			t.Fatalf("unexpected saved boards or overrides: %+v", saved.BoardSettings)
 		}
 	})
 }

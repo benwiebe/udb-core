@@ -6,7 +6,8 @@ A plugin imports `udb-plugin-library` for its UDB interfaces, registry, and help
 
 ## Prerequisites
 
-- Go 1.21 or later
+- Go 1.25.1 or later for the current plugin library; the Core checkout requires
+  Go 1.27.5 or later when building a complete integration preview.
 - [`udb-plugin-library`](https://github.com/benwiebe/udb-plugin-library) as a dependency
 
 ## Concepts
@@ -23,8 +24,14 @@ A plugin imports `udb-plugin-library` for its UDB interfaces, registry, and help
 mkdir my-udb-plugin
 cd my-udb-plugin
 go mod init github.com/yourname/my-udb-plugin
-go get github.com/benwiebe/udb-plugin-library
+go get github.com/benwiebe/udb-plugin-library@vX.Y.Z
 ```
+
+Replace `vX.Y.Z` with the released library version supported by the Core release you target.
+The v1 contract described here is under development and is not yet present in
+the library version currently pinned in Core. Until it is published, use a
+coordinated local `go.work` for v1 development; verify your plugin separately
+against the published version once available.
 
 ## Plugin Entry Point
 
@@ -188,6 +195,14 @@ func (b *MyDynamicBoard) Render(_ context.Context, ctx types.RenderContext) (typ
 ```
 
 `Render` also receives a visit context and returns an error when rendering fails. Honor cancellation and keep the returned image unchanged until the next render or the visit ends. Dynamic `Render` additionally receives a `types.RenderContext`:
+
+Core has no separate per-render timeout in v1. It cancels the context at the
+visit deadline or on interruption, but cannot force an in-process method to
+return. A blocked render can delay other boards, alerts, schedule changes, and
+shutdown. Avoid network and other unbounded I/O on the render path. Bound work
+you control and propagate cancellation into any operations it calls. A dynamic
+renderer that repeatedly exceeds its requested frame duration is warned and
+briefly backed off after it returns; this does not stop a stuck call.
 
 | Field | Meaning |
 |-------|---------|

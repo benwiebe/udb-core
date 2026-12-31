@@ -75,18 +75,18 @@ func (c *Child) ExitCode() int {
 	return 1
 }
 
-// Terminate signals the child and allows it to finish within grace.
-func (c *Child) Terminate(grace time.Duration) {
+// Terminate signals the child and allows it to finish within grace or until force closes.
+func (c *Child) Terminate(grace time.Duration, force <-chan struct{}) {
 	_ = c.cmd.Process.Signal(syscall.SIGTERM)
-	c.waitOrKill(grace)
+	c.waitOrKill(grace, force)
 }
 
 // Stop waits for a child whose control connection has already been closed.
 func (c *Child) Stop() {
-	c.waitOrKill(stopTimeout)
+	c.waitOrKill(stopTimeout, nil)
 }
 
-func (c *Child) waitOrKill(grace time.Duration) {
+func (c *Child) waitOrKill(grace time.Duration, force <-chan struct{}) {
 	select {
 	case <-c.done:
 		return
@@ -98,6 +98,7 @@ func (c *Child) waitOrKill(grace time.Duration) {
 	case <-c.done:
 		return
 	case <-timer.C:
+	case <-force:
 	}
 	_ = c.cmd.Process.Kill()
 	timer.Reset(stopTimeout)

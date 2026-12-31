@@ -14,6 +14,7 @@ import (
 	"net"
 	"net/http"
 	"sync"
+	"time"
 
 	"github.com/benwiebe/udb-core/internal/display/device"
 	xdraw "golang.org/x/image/draw"
@@ -32,6 +33,10 @@ func OpenHTTP(cfg device.Config) (device.Display, image.Point, error) {
 	if scale <= 0 {
 		scale = 1
 	}
+	address := cfg.Listen
+	if address == "" {
+		address = "127.0.0.1:8080"
+	}
 	d := &HttpDisplay{
 		clients: make(map[chan []byte]struct{}),
 		scale:   scale,
@@ -39,18 +44,18 @@ func OpenHTTP(cfg device.Config) (device.Display, image.Point, error) {
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("/", d.streamHandler)
-	listener, err := net.Listen("tcp", ":8080")
+	listener, err := net.Listen("tcp", address)
 	if err != nil {
 		return nil, image.Point{}, fmt.Errorf("open HTTP preview listener: %w", err)
 	}
-	d.server = &http.Server{Handler: mux}
+	d.server = &http.Server{Handler: mux, ReadHeaderTimeout: 5 * time.Second}
 	go func() {
 		if err := d.server.Serve(listener); err != nil && err != http.ErrServerClosed {
 			slog.Error("HTTP display stream stopped", "err", err)
 		}
 	}()
 
-	slog.Info("HTTP display streaming", "url", "http://localhost:8080")
+	slog.Info("HTTP display streaming", "listen", listener.Addr())
 	return d, image.Pt(cfg.Width, cfg.Height), nil
 }
 

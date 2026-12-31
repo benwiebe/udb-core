@@ -230,7 +230,7 @@ func InitBoardsWithContext(ctx udbctx.Context, initializations *BoardInitializat
 		if item.unavailable {
 			slog.Error("board datasource is unavailable", "board", boards[item.index].Config.BoardId)
 		} else if item.err != nil {
-			slog.Error("board preparation failed", "board", boards[item.index].Config.BoardId)
+			slog.Error("board preparation failed", "board", boards[item.index].Config.BoardId, "err", item.err)
 			report.notify()
 		}
 		done.report()

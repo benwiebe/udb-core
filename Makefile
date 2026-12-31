@@ -40,7 +40,7 @@ PI_MATRIX_ENV = CGO_CFLAGS="$(PI_CFLAGS) -I$(PI_LIB_DIR)/include" \
 	CGO_LDFLAGS="$(PI_LIB_DIR)/lib/librgbmatrix.a -lstdc++ -lm"
 
 .PHONY: all build build-pi build-pi-arm64 build-pi-zero \
-        build-web package package-pi package-pi-zero \
+        build-web package package-pi package-pi-zero package-source \
         test clean deps tidy setup-lib \
         setup-cross-lib-arm64 setup-cross-lib-armv6 \
         fmt vet
@@ -112,6 +112,7 @@ setup-cross-lib-armv6:
 
 HOST_PLATFORM := $(shell go env GOOS)-$(shell go env GOARCH)
 BUNDLE_STAGE := $(REPO_ROOT)/build/package-artifacts
+SOURCE_REF ?= HEAD
 
 build-web:
 	npm --prefix web ci --no-audit --no-fund
@@ -131,6 +132,10 @@ package-pi-zero: build-web
 	mkdir -p "$(BUNDLE_STAGE)/pi-zero"
 	$(MAKE) build-pi-zero CORE_FLAGS=-tags=webui OUTPUT="$(BUNDLE_STAGE)/pi-zero/udb"
 	sh ./scripts/package.sh "$(BUNDLE_STAGE)/pi-zero/udb-linux-armv6" linux-armv6
+
+package-source:
+	sh ./scripts/checkout_matrix_library.sh "$(LIB_DIR_ARM64)"
+	python3 ./scripts/release-artifacts.py source "$(SOURCE_REF)"
 
 # ── Utilities ─────────────────────────────────────────────────────────────────
 

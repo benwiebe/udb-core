@@ -64,11 +64,16 @@ func run() int {
 	defer cancel()
 
 	sigChan := make(chan os.Signal, 1)
-	signal.Notify(sigChan, syscall.SIGINT, syscall.SIGTERM)
+	signal.Notify(sigChan, syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
+	defer signal.Stop(sigChan)
 	go func() {
-		<-sigChan
-		slog.Info("shutting down")
-		cancel()
+		select {
+		case sig := <-sigChan:
+			signal.Stop(sigChan)
+			slog.Info("shutting down", "signal", sig)
+			cancel()
+		case <-ctx.Done():
+		}
 	}()
 
 	var displayFailed atomic.Bool
@@ -220,13 +225,9 @@ func newScheduleEditor(loader *config.ConfigLoader, runtime *rotationConfig, pla
 		}
 		if !sameBoards || !rotation.Matches(cfg.Scheduling) {
 			boards, alerts := nextSnapshot.Boards(), nextSnapshot.AlertBoards()
-			if len(boards) == 0 && len(alerts) == 0 && (len(cfg.Boards) != 0 || len(cfg.AlertBoards) != 0) {
-				if !sameBoards {
-					boardRuntime.Discard(previousSnapshot, nextSnapshot)
-				}
-				return config.PreparedConfig{}, errors.New("no configured boards are available to display")
-			}
-			nextRotation, err = compiler.CompileRotation(cfg.Scheduling, cfg.Boards, boards, alerts, true)
+			// Preparation rejects changed boards that cannot initialize. Rows
+			// already unavailable at startup can stay in the saved schedule.
+			nextRotation, err = compiler.CompileRotation(cfg.Scheduling, cfg.Boards, boards, alerts, false)
 			if err != nil {
 				if !sameBoards {
 					boardRuntime.Discard(previousSnapshot, nextSnapshot)
@@ -262,25 +263,27 @@ func newScheduleEditor(loader *config.ConfigLoader, runtime *rotationConfig, pla
 				runtime.catalog[id] = plugins.DescribeDatasource(source)
 				boardRuntime.AddReadySource(id, source)
 				boardRuntime.SetConfiguredSources(currentConfig.Datasources)
+				prepared := config.PreparedConfig{Datasources: boardRuntime.DatasourceOptions()}
 				previousSnapshot := snapshot
 				nextSnapshot := boardRuntime.Recover(snapshot, id)
 				boards, alerts := nextSnapshot.Boards(), nextSnapshot.AlertBoards()
-				nextCompiler := scheduler.NewRuntimeScheduleCompilerWithCatalog(currentConfig.Datasources, runtime.catalog, runtime.ready)
-				nextRotation, err := nextCompiler.CompileRotation(currentConfig.Scheduling, currentConfig.Boards, boards, alerts, false)
+				compiler = scheduler.NewRuntimeScheduleCompilerWithCatalog(currentConfig.Datasources, runtime.catalog, runtime.ready)
+				nextRotation, err := compiler.CompileRotation(currentConfig.Scheduling, currentConfig.Boards, boards, alerts, false)
 				if err != nil {
 					boardRuntime.Discard(previousSnapshot, nextSnapshot)
-					return config.PreparedConfig{}, err
+					return prepared, err
 				}
 				power, err := scheduler.NewPowerSchedule(currentConfig.Scheduling, currentConfig.PowerManagement, defaultBrightness)
 				if err != nil {
 					boardRuntime.Discard(previousSnapshot, nextSnapshot)
-					return config.PreparedConfig{}, err
+					return prepared, err
 				}
-				nextOptions := playlistBoardOptions(boards)
-				return config.PreparedConfig{Boards: nextOptions, Submit: func(applied func()) {
-					snapshot, rotation, options, compiler = nextSnapshot, nextRotation, nextOptions, nextCompiler
+				prepared.Boards = playlistBoardOptions(boards)
+				prepared.Submit = func(applied func()) {
+					snapshot, rotation, options = nextSnapshot, nextRotation, prepared.Boards
 					plans.Submit(scheduler.SchedulePlan{Rotation: rotation, Power: power}, func() { runtime.status.SetBoards(nextSnapshot); applied() })
-				}}, nil
+				}
+				return prepared, nil
 			})
 		}
 	}

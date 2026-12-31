@@ -20,6 +20,56 @@ func (logs reloadLogs) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
+func TestWatchFileFindsChangesAtSymlinkTarget(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.json")
+	target := filepath.Join(t.TempDir(), "config.json")
+	if err := os.WriteFile(target, []byte("initial"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, path); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
+	defer cancel()
+	reads := make(chan string, 4)
+	done := make(chan error, 1)
+	go func() {
+		done <- watchFile(ctx, path, func() {
+			data, err := os.ReadFile(path)
+			if err == nil {
+				select {
+				case reads <- string(data):
+				case <-ctx.Done():
+				}
+			}
+		})
+	}()
+	defer func() {
+		cancel()
+		if err := <-done; err != nil {
+			t.Error(err)
+		}
+	}()
+	select {
+	case <-reads:
+	case <-ctx.Done():
+		t.Fatal("watch did not read the original config")
+	}
+	if err := os.WriteFile(target, []byte("changed"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for {
+		select {
+		case data := <-reads:
+			if data == "changed" {
+				return
+			}
+		case <-ctx.Done():
+			t.Fatal("watch did not read the updated symlink target")
+		}
+	}
+}
+
 func TestWatchScheduleRecoversAndAppliesAtomicSaves(t *testing.T) {
 	logs := make(reloadLogs, 32)
 	previous := slog.Default()

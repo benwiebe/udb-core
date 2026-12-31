@@ -182,7 +182,7 @@ func (r *BoardRuntime) Recover(previous BoardSnapshot, sourceID string) BoardSna
 			err = r.initializations.Run(r.ctx, board, func() error { return board.Init(r.ctx, entry.Config.Config, source, plan.Native) })
 		}
 		if err != nil {
-			slog.Error("recovered board unavailable", "board", entry.Config.BoardId)
+			slog.Error("recovered board unavailable", "board", entry.Config.BoardId, "err", err)
 			continue
 		}
 		next.regular[i] = BoardEntry{Instance: &BoardInstance{datasourceType: descriptor.Type}, Board: board, Name: board.GetName(), Config: entry.Config, Datasource: source, Transform: plan}

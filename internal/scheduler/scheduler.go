@@ -132,6 +132,7 @@ func runDisplaySchedule(ctx context.Context, d display.ScheduledDisplay, power *
 type boardRotation struct {
 	display          display.Display
 	blank            image.Image
+	degraded         image.Image
 	playlists        *PlaylistSchedule
 	activePlaylist   *playlist
 	power            *PowerController
@@ -210,7 +211,7 @@ func recordBoardVisit(health *plugins.BoardHealth, boardID string, outcome visit
 			reason = "The visit ended without a valid frame."
 		}
 		count, disabled := health.FailedReason(reason)
-		slog.Error("board visit failed", "board", boardID, "reason", reason, "consecutiveFailures", count, "disabled", disabled)
+		slog.Error("board visit failed", "board", boardID, "reason", reason, "err", err, "consecutiveFailures", count, "disabled", disabled)
 		if disabled {
 			slog.Error("board disabled; reinitialize it or restart Core to retry", "board", boardID)
 		}

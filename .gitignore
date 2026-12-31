@@ -42,6 +42,7 @@ go.work.sum
 
 # Project-specific files
 /config.json
+/config.json.old*
 /udb
 /udb-core
 /udb-display

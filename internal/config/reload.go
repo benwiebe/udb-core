@@ -31,9 +31,12 @@ func settingsFrom(fields map[string]any) liveSettings {
 type configRevision = [sha256.Size]byte
 
 type PreparedConfig struct {
-	Boards  []PlaylistBoardOption
-	Submit  func(applied func())
-	Discard func()
+	Boards []PlaylistBoardOption
+	// Datasources replaces the runtime catalog during reconciliation, even if
+	// the newly available source exposes an error in the saved schedule.
+	Datasources []BoardDatasourceOption
+	Submit      func(applied func())
+	Discard     func()
 }
 
 type appliedConfig struct {
@@ -73,6 +76,9 @@ func (editor *ScheduleEditor) Reconcile(prepare func() (PreparedConfig, error)) 
 	editor.mu.Lock()
 	defer editor.mu.Unlock()
 	prepared, err := prepare()
+	if prepared.Datasources != nil {
+		editor.catalog.Datasources = prepared.Datasources
+	}
 	if err != nil {
 		return err
 	}
@@ -194,11 +200,16 @@ func watchFile(ctx context.Context, path string, inspect func()) error {
 	// Read again after adding the watch to catch edits during startup.
 	timer := time.NewTimer(configDebounce)
 	defer timer.Stop()
+	// A directory watch does not see changes made at a symlink's target.
+	poll := time.NewTicker(configPollInterval)
+	defer poll.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return nil
 		case <-timer.C:
+			inspect()
+		case <-poll.C:
 			inspect()
 		case event, ok := <-watcher.Events:
 			if !ok {

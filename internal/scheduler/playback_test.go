@@ -215,3 +215,20 @@ func TestPlaybackPlanChangeKeepsNamedPinAndRejectsStalePositions(t *testing.T) {
 		}
 	})
 }
+
+func TestPlaybackPlanChangeKeepsPinOnUnnamedBoard(t *testing.T) {
+	playback := NewPlaybackController()
+	boards := playbackTestBoards("first", "second")
+	boards[0].Config.ID = ""
+	boards[0].Instance = &plugins.BoardInstance{}
+	boards[1].Instance = &plugins.BoardInstance{}
+	playback.setPlan(boards, nil)
+	index := 0
+	if err := playback.Set(PlaybackRequest{Mode: PlaybackPin, Revision: playback.Status().Revision, Board: &index}, true); err != nil {
+		t.Fatal(err)
+	}
+	playback.setPlan([]plugins.BoardEntry{boards[1], boards[0]}, nil)
+	if got := playback.Status(); got.Mode != PlaybackPin || got.SelectedBoard == nil || *got.SelectedBoard != 1 {
+		t.Fatalf("pin did not follow the unnamed board: %+v", got)
+	}
+}

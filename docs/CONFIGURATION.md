@@ -69,6 +69,8 @@ The overview shows datasource startup readiness, timeouts and recovery, plus
 unavailable or disabled board instances. Datasource readiness refers to the
 initial snapshot and is not a continuous connection-health indicator. A board
 that fails three consecutive visits is disabled until reinitialized or restarted.
+When Core immediately selects the same failed regular board again, it pauses
+briefly before retrying.
 
 Use **Saved override rules** under **Boards** to select a target, set priority and visit length, and build conditions from fields exposed by running datasources. Before deleting a regular board, follow the **Playlists** link to remove its visits, then retarget or delete any override rules that use it. An intentionally empty regular rotation is allowed once its references are resolved.
 
@@ -88,6 +90,7 @@ Controls the physical (or virtual) display.
 | `brightness` | int | No | `100` | Brightness from 1 to 100. Hardware display only. |
 | `gpio_mapping` | string | No | `"regular"` | GPIO wiring layout. See [GPIO Mappings](#gpio-mappings). |
 | `scale` | int | No | `1` | Pixel scale multiplier for the `http` display. A value of `4` makes each LED pixel 4×4 in the browser preview. |
+| `listen` | string | No | `127.0.0.1:8080` | HTTP preview listener. Set it to an address and port to share the preview. Anyone who can reach it can view the frames. |
 | `disable_hardware_pulsing` | bool | No | `false` | Disable hardware-generated pulses for the `hub75` display. |
 
 ### Display Types
@@ -130,7 +133,8 @@ Development example with pixel scale:
   "type": "http",
   "width": 64,
   "height": 32,
-  "scale": 8
+  "scale": 8,
+  "listen": "127.0.0.1:8080"
 }
 ```
 
@@ -384,6 +388,13 @@ Optional settings for plugins compiled into UDB. Use the `plugin` field in `data
 default). A board's own policy can restrict this further. Core preserves the
 aspect ratio, uses whole-number upscale or reciprocal whole-number downscale,
 and centers the result with black padding. Downscaling can lose text detail.
+
+There is no per-render timeout setting. Core cancels a render when its visit
+ends or is interrupted, but a plugin must respond to cancellation. A render
+that does not return can delay rotation, alerts, edits, and shutdown. Check the
+log and restart with the affected plugin fixed or omitted if this happens.
+Repeated dynamic-frame overruns produce a warning and a short backoff; that
+backoff does not interrupt a render that is still running.
 
 ## `startup`
 

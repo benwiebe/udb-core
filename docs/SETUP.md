@@ -21,17 +21,23 @@ Set your display config to:
   "type": "http",
   "width": 64,
   "height": 32,
-  "scale": 8
+  "scale": 8,
+  "listen": "127.0.0.1:8080"
 }
 ```
 
 Then open `http://localhost:8080` in a browser after starting UDB. The `scale` field multiplies each LED pixel to better simulate the blocky appearance of real hardware.
 
+The preview is local by default. To share it on a trusted network, set
+`display.listen` to the intended interface address and port. Anyone who can
+reach the preview listener can see the same frames as the panel. Management
+authentication applies only to the management UI and API.
+
 ## Building from Source
 
 ### Native build on a Pi Zero 2 W
 
-These commands assume 64-bit Raspberry Pi OS. Install Go 1.26.1 or later for Linux ARM64 from [go.dev/dl](https://go.dev/dl/), and make sure `go version` reports the installed version. Install Git and the C/C++ toolchain, then build from the checkout.
+These commands assume 64-bit Raspberry Pi OS. Install Go 1.27.5 or later for Linux ARM64 from [go.dev/dl](https://go.dev/dl/), and make sure `go version` reports the installed version. Install Git and the C/C++ toolchain, then build from the checkout.
 
 ```bash
 sudo apt update
@@ -46,7 +52,7 @@ On Linux, `make build` produces `udb`, `udb-core`, and `udb-display`. On macOS, 
 
 ### Transfer a build
 
-Use `zip` and Node.js 22.12 or newer with npm on the build machine, and `unzip` on the target. Cross builds also require Zig. The package targets build the web UI into Core, so the target runs the same executables as before.
+Use `zip`, Python 3, and Node.js 22.12 or newer with npm on the build machine, and `unzip` on the target. Cross builds also require Zig. The package targets build the web UI into Core.
 
 | Target | Build command | Archive in `build/packages/` |
 | --- | --- | --- |
@@ -55,6 +61,44 @@ Use `zip` and Node.js 22.12 or newer with npm on the build machine, and `unzip` 
 | The build machine's platform | `GOWORK=off make package` | `udb-<os>-<arch>.zip` |
 
 Copy the archive to the target and extract it into a directory. The archive includes executables with their final names, an example configuration, and `START_HERE.txt`. Keep your existing `config.json` when upgrading. For a new install, use the supplied example. Cross-build targets `make build-pi` and `make build-pi-zero` also produce separate binaries if you need to inspect them individually.
+
+The bundle includes third-party notices and build metadata. For an ARM64
+release, build the matching source archive from the same committed revision
+with `GOWORK=off make package-source SOURCE_REF=<tag>`. The archive includes
+the pinned matrix source, Go module archives, and web runtime packages. To build
+from the extracted source, run `GOWORK=off make package-pi` there. To use the
+included Go module archives, set `GOPROXY="file://$PWD/release-sources/go-proxy"`
+before building. npm uses the checked-in lockfile to install build dependencies.
+
+### Install, upgrade, and roll back a matched bundle
+
+Keep each release's `udb`, `udb-core`, and `udb-display` together. They use a
+private protocol and must come from the same bundle. Keep your working
+`config.json` in a separate directory. The non-root Core account needs to read
+the file; browser saves also require write access to its directory so Core can
+replace the file. The service example below uses `/home/pi/udb-config` for that
+directory and `/opt/udb` for the executables.
+
+For an upgrade, first check the release notes and the new configuration and
+plugin requirements. Save a private backup of the current `config.json` and
+retain the complete currently working bundle. Backups can contain credentials;
+restrict their permissions and do not put them in a release archive. Stop the
+service or running process, then extract the new bundle to a **new** directory
+and inspect it before changing the service to point at its `udb` executable.
+Keep the existing configuration as the service's working directory; do not
+overwrite it with the new example. If the service unit changes, run
+`sudo systemctl daemon-reload`, then start the service and check its logs,
+panel, and management UI. For manual startup, change into the configuration
+directory and launch the new bundle's `udb` by its absolute path.
+
+If the upgrade fails, stop UDB and point the service back to the previous
+complete bundle, or start that bundle manually from the configuration
+directory. Restore the saved configuration if the new release or an operator
+changed it incompatibly with the old release. Restore its original ownership
+and permissions as well, reload the service manager if its unit changed, and
+restart. Check the logs and display before removing any backup. Downgrades can
+require the previous configuration even when upgrades accept the existing one;
+do not assume an older binary understands newly saved fields or plugin settings.
 
 ### Management access
 
@@ -69,12 +113,23 @@ use the matching Host and origin. A reverse proxy must preserve the browser-faci
 Host. If the proxy provides authentication, bind Core to loopback and protect
 both the UI and API at the proxy.
 
+Add `http://localhost:8081` or `http://raspberrypi.local:8081` explicitly when
+using those hostnames. An unlisted hostname gets HTTP 421. You can also open
+the management UI using the Pi's IP address.
+
 To enable the browser's Basic Auth prompt, add `"basicAuth": {"username":
 "operator", "password": "replace-with-a-private-password"}` under `management`
 in your local config. Keep that file private (for example, mode 600); these
 credentials are not editable through the UI. Basic Auth over plain HTTP exposes
 the credentials and traffic to network observers. Use HTTPS or an encrypted
 tunnel on less trusted networks. Management settings require a restart.
+
+### Plugin stalls
+
+Core calls plugin rendering synchronously. A plugin that hangs inside a call
+can stall board rotation, delay manual sleep and scheduled off-hours, and keep
+Core from shutting down cleanly. Core logs errors that plugins return. A call
+that never returns can prevent Core from recording a failure for that visit.
 
 ### Web UI development
 

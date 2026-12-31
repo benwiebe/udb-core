@@ -5,6 +5,14 @@ set -eu
 revision=a8dd6854580b7e2b18d0f697cec94415dd8824cd
 upstream=https://github.com/hzeller/rpi-rgb-led-matrix.git
 directory=$1
+repo=$(CDPATH= cd -- "$(dirname "$0")/.." && pwd)
+release_source="$repo/release-sources/rpi-rgb-led-matrix-$revision.tar"
+
+if [ -f "$release_source" ] && [ ! -d "$directory/.git" ]; then
+    mkdir -p "$directory"
+    tar -xf "$release_source" -C "$directory"
+    exit 0
+fi
 
 if [ ! -d "$directory/.git" ]; then
     mkdir -p "$directory"

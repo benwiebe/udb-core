@@ -19,7 +19,7 @@ func TestMain(m *testing.M) {
 			fmt.Printf("%d %d\n", os.Getpid(), os.Geteuid())
 			os.Exit(0)
 		}
-		code, err := runLauncher(context.Background(), "")
+		code, err := runLauncher(context.Background(), "", nil)
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
 		}

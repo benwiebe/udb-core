@@ -165,8 +165,8 @@ func TestAlertRendererFailuresDisableOnlyAlertInstance(t *testing.T) {
 		if !target.Health().Disabled() || len(board.events) != 3 {
 			t.Fatalf("disabled=%v preparations=%d", target.Health().Disabled(), len(board.events))
 		}
-		if !source.publish(testEvent(time.Second, time.Minute, `{}`)) {
-			t.Fatal("event rejected")
+		if source.publish(testEvent(time.Second, time.Minute, `{}`)) {
+			t.Fatal("event for a disabled route was accepted")
 		}
 		rotation.runAlerts(ctx)
 		if len(board.events) != 3 {
@@ -185,6 +185,11 @@ func TestAllDisabledBoardsShowFallbackWithoutSpinning(t *testing.T) {
 		defer cancel()
 		done := make(chan struct{})
 		go func() { defer close(done); Run(ctx, display, []plugins.BoardEntry{bad}, nil) }()
+		synctest.Wait()
+		if calls.Load() != 1 || bad.Health().Disabled() {
+			t.Fatalf("failed board was immediately retried: calls=%d", calls.Load())
+		}
+		time.Sleep(2 * boardRetryDelay)
 		synctest.Wait()
 		if calls.Load() != 3 || display.count() != 1 || !bad.Health().Disabled() {
 			t.Fatalf("calls=%d frames=%d disabled=%v", calls.Load(), display.count(), bad.Health().Disabled())
