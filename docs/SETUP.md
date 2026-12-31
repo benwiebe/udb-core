@@ -137,12 +137,47 @@ Set `display.type` to `stub` and `management.listen` to `127.0.0.1:8081` in your
 
 ### Custom plugin builds
 
-Set `PLUGINS` to the list of Go modules to include in a custom build. The build regenerates `plugin_imports.go` and can update `go.mod` and `go.sum`. For a standalone build from a v1 release checkout, choose plugin versions compatible with the library pinned in that checkout. The commands below build with just the Temporal version pinned in the same `go.mod`.
+UDB loads the plugins linked into its Core executable. To add a plugin, choose
+a version compatible with your Core release and rebuild with it in `PLUGINS`.
 
-```sh
-temporal_version=$(GOWORK=off go list -m -f '{{.Version}}' github.com/benwiebe/udb-plugin-temporal/v2)
-GOWORK=off make build PLUGINS="github.com/benwiebe/udb-plugin-temporal/v2@$temporal_version"
-```
+1. Check out the Core release you want to run in a separate directory. Choose
+   plugin versions that support the version of `udb-plugin-library` in that
+   checkout's `go.mod`. The [README example](../README.md#add-plugins-to-a-build)
+   pins Samples, Temporal, and Flights for Core `v1.0.0-rc.1`.
+2. Pass every plugin you want in `PLUGINS` as a space-separated list of
+   `module@version` entries. This list replaces the current imports, so
+   include Samples and Temporal if you use their boards or datasources.
+   `GOWORK=off` makes Go resolve the published versions even if you have a
+   local `go.work`.
+3. Use `make build` for the current machine or one of the [package targets](#transfer-a-build)
+   for a transferable bundle with the management UI. They accept the same
+   `PLUGINS` list. For example, with `plugins` set as in the README, run
+   `GOWORK=off make package-pi PLUGINS="$plugins"` for 64-bit Raspberry Pi OS.
+4. Add the plugin's boards, datasources, and any required settings to your
+   `config.json` using the IDs and fields from its own documentation.
+
+The build regenerates `cmd/udb-core/plugin_imports.go` and can update `go.mod`
+and `go.sum`. A later build with `PLUGINS` omitted uses the imports already in
+that checkout. To get the release's default set again, build from a fresh
+checkout of that release.
+
+**Module paths and config IDs.** Go modules at major version 2 or higher
+include the major version in the import path. Temporal v2 changed its Go API,
+so its build entry is `github.com/benwiebe/udb-plugin-temporal/v2@v2.0.0-rc.1`.
+In `config.json`, use `"plugin": "udb-plugin-temporal"`. Temporal's Go module
+and UDB Core have independent versions.
+[Go module versioning](https://go.dev/ref/mod#major-version-suffixes)
+
+**Private repositories.** Configure Git access to the repository and set
+`GOPRIVATE` to its module path before building. Go will use direct access for
+that module under its default proxy settings.
+[Go private modules](https://go.dev/ref/mod#private-modules)
+
+**Local plugin development.** Add the plugin checkout to Core's `go.work` and
+add a blank import for its registration package in
+`cmd/udb-core/plugin_imports.go`. With the workspace active, `make build` uses
+those imports and local sources. See the [plugin authoring guide](PLUGIN_AUTHORING.md)
+for the library contract and registration example.
 
 ## Wiring
 

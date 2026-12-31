@@ -24,6 +24,19 @@ Adjust the panel dimensions and GPIO mapping for your hardware, then run `sudo .
 
 Keep the built executables together and launch `udb`. Core runs under your normal account and uses `udb-display` for panel output or browser preview. To transfer a matched build to a 64-bit Pi, run `make package-pi` and copy the zip from `build/packages/`. See the [package instructions](docs/SETUP.md#transfer-a-build) for other targets.
 
+## Add plugins to a build
+
+From a separate checkout of the Core version you want to run, set `PLUGINS` to the full list of `module@version` entries to compile into UDB. Include Samples and Temporal to keep the default plugins. This example adds [Flights](https://github.com/benwiebe/udb-plugin-flights/tree/v0.4.0-rc.1) to Core `v1.0.0-rc.1`.
+
+```sh
+plugins="github.com/benwiebe/udb-plugin-samples@v1.0.0-rc.1 \
+github.com/benwiebe/udb-plugin-temporal/v2@v2.0.0-rc.1 \
+github.com/benwiebe/udb-plugin-flights@v0.4.0-rc.1"
+GOWORK=off make build PLUGINS="$plugins"
+```
+
+Use `GOWORK=off make package-pi PLUGINS="$plugins"` for a 64-bit Pi ZIP with the web UI. After building, use the plugin's documentation to add its boards and any required datasources to `config.json`. The [custom plugin build guide](docs/SETUP.md#custom-plugin-builds) covers version compatibility, private modules, and local plugin development.
+
 ## Configuration
 
 UDB reads `config.json` from the working directory. The [example config](config.json.example) rotates between a rainbow and a local clock and date.
@@ -36,7 +49,7 @@ Full configuration reference: [docs/CONFIGURATION.md](docs/CONFIGURATION.md)
 
 | Doc | Description |
 |-----|-------------|
-| [docs/SETUP.md](docs/SETUP.md) | Hardware requirements, Raspberry Pi setup, running as a service |
+| [docs/SETUP.md](docs/SETUP.md) | Hardware requirements, custom plugin builds, Raspberry Pi setup, running as a service |
 | [docs/CONFIGURATION.md](docs/CONFIGURATION.md) | Full `config.json` reference |
 | [docs/PLUGIN_AUTHORING.md](docs/PLUGIN_AUTHORING.md) | How to write your own boards and datasources |
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | How UDB works internally |
@@ -54,7 +67,7 @@ Full configuration reference: [docs/CONFIGURATION.md](docs/CONFIGURATION.md)
 
 - **Hardware**: Raspberry Pi with a HUB75 LED matrix panel. See the supported models in the [setup guide](docs/SETUP.md#hardware-requirements).
 - **OS**: Raspberry Pi OS (64-bit recommended)
-- **Go**: 1.26.1 or later (for building from source)
+- **Go**: 1.27.5 or later (for building from source)
 - **Development** (no hardware): macOS or Linux with Go installed; use the `http` display type to preview output in a browser
 
 ## License

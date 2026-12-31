@@ -4,6 +4,9 @@ A UDB plugin is a normal Go package that provides boards, datasources, or both. 
 
 A plugin imports `udb-plugin-library` for its UDB interfaces, registry, and helpers. Keep `udb-core` out of the plugin's imports and module dependencies. Use Core separately to run an integration preview.
 
+For instructions on adding an existing plugin to your UDB executable, see
+[Custom plugin builds](SETUP.md#custom-plugin-builds).
+
 ## Prerequisites
 
 - Go 1.25.1 or later for the current plugin library; the Core checkout requires
