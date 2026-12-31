@@ -140,8 +140,8 @@ Set `display.type` to `stub` and `management.listen` to `127.0.0.1:8081` in your
 Set `PLUGINS` to the list of Go modules to include in a custom build. The build regenerates `plugin_imports.go` and can update `go.mod` and `go.sum`. For a standalone build from a v1 release checkout, choose plugin versions compatible with the library pinned in that checkout. The commands below build with just the Temporal version pinned in the same `go.mod`.
 
 ```sh
-temporal_version=$(GOWORK=off go list -m -f '{{.Version}}' github.com/benwiebe/udb-plugin-temporal)
-GOWORK=off make build PLUGINS="github.com/benwiebe/udb-plugin-temporal@$temporal_version"
+temporal_version=$(GOWORK=off go list -m -f '{{.Version}}' github.com/benwiebe/udb-plugin-temporal/v2)
+GOWORK=off make build PLUGINS="github.com/benwiebe/udb-plugin-temporal/v2@$temporal_version"
 ```
 
 ## Wiring

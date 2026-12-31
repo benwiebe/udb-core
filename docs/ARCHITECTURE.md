@@ -55,7 +55,7 @@ The default binary includes Samples and Temporal via blank imports in `plugin_im
 ```go
 import (
     _ "github.com/benwiebe/udb-plugin-samples"
-    _ "github.com/benwiebe/udb-plugin-temporal"
+    _ "github.com/benwiebe/udb-plugin-temporal/v2"
 )
 ```
 

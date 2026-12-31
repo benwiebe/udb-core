@@ -1,0 +1,100 @@
+name: Pi release candidate
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/release-candidate.yaml'
+      - 'docs/releases/*-rc.*.md'
+    tags: ['v*-rc.*']
+
+permissions:
+  contents: read
+
+env:
+  GOWORK: 'off'
+  GOFLAGS: '-mod=readonly'
+
+jobs:
+  package:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+      - uses: actions/setup-go@4a3601121dd01d1626a1e23e37211e3254c1c06c # v6
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@2028fbc5c25fe9cf00d9f06a71cc4710d4507903 # v6.0.0
+        with:
+          node-version: '24'
+      - name: Install Zig 0.17.1
+        run: |
+          cd "$RUNNER_TEMP"
+          archive=zig-x86_64-linux-0.17.1.tar.xz
+          curl --fail --silent --show-error --location --retry 3 \
+            "https://ziglang.org/download/0.17.1/$archive" -o "$archive"
+          echo "3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a  $archive" | sha256sum -c
+          tar -xf "$archive"
+          echo "$RUNNER_TEMP/${archive%.tar.xz}" >> "$GITHUB_PATH"
+      - name: Verify and test published dependencies on Linux
+        run: |
+          go mod tidy -diff
+          go mod verify
+          make test
+      - name: Build and verify the candidate archives
+        run: |
+          export UDB_PACKAGE_DIR="$RUNNER_TEMP/rc-artifacts"
+          make package-pi
+          make package-source
+          git diff --exit-code
+          commit=$(git rev-parse HEAD)
+          echo "$commit" > "$UDB_PACKAGE_DIR/SOURCE_COMMIT"
+          cd "$UDB_PACKAGE_DIR"
+          unzip -tq udb-linux-arm64.zip
+          sha256sum udb-linux-arm64.zip udb-source-*.tar.gz > SHA256SUMS
+      - name: Rebuild from the source archive in a clean directory
+        run: |
+          mkdir "$RUNNER_TEMP/source-check"
+          tar -xf "$RUNNER_TEMP"/rc-artifacts/udb-source-*.tar.gz -C "$RUNNER_TEMP/source-check"
+          cd "$RUNNER_TEMP"/source-check/udb-source-*
+          export GOMODCACHE="$RUNNER_TEMP/source-modcache"
+          export GOPROXY="file://$PWD/release-sources/go-proxy"
+          export UDB_PACKAGE_DIR="$RUNNER_TEMP/rebuilt"
+          make package-pi
+          unzip -tq "$UDB_PACKAGE_DIR/udb-linux-arm64.zip"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pi-release-candidate
+          path: ${{ runner.temp }}/rc-artifacts/
+          if-no-files-found: error
+
+  publish:
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+      - name: Publish the verified candidate artifacts
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-rc\.[0-9]+$ ]]
+          commit=$(git rev-parse HEAD)
+          run_id=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow release-candidate.yaml \
+            --branch main --event push --commit "$commit" --status success --limit 1 \
+            --json databaseId --jq '.[0].databaseId // empty')
+          if [[ -z "$run_id" ]]; then
+            echo "A successful candidate build on main is required for $commit." >&2
+            exit 1
+          fi
+          assets="$RUNNER_TEMP/rc-artifacts"
+          gh run download "$run_id" --repo "$GITHUB_REPOSITORY" --name pi-release-candidate --dir "$assets"
+          test "$(cat "$assets/SOURCE_COMMIT")" = "$commit"
+          (cd "$assets" && sha256sum -c SHA256SUMS)
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --prerelease --latest=false \
+            --title "UDB $TAG" --notes-file "docs/releases/$TAG.md" \
+            "$assets/udb-linux-arm64.zip" "$assets"/udb-source-*.tar.gz "$assets/SHA256SUMS"

@@ -14,4 +14,4 @@ package main
 // in your go.work workspace or go.mod.
 
 import _ "github.com/benwiebe/udb-plugin-samples"
-import _ "github.com/benwiebe/udb-plugin-temporal"
+import _ "github.com/benwiebe/udb-plugin-temporal/v2"

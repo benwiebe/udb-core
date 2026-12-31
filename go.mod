@@ -3,9 +3,9 @@ module github.com/benwiebe/udb-core
 go 1.27.5
 
 require (
-	github.com/benwiebe/udb-plugin-library v0.15.0
-	github.com/benwiebe/udb-plugin-samples v0.7.0
-	github.com/benwiebe/udb-plugin-temporal v1.5.0
+	github.com/benwiebe/udb-plugin-library v1.0.0-rc.1
+	github.com/benwiebe/udb-plugin-samples v1.0.0-rc.1
+	github.com/benwiebe/udb-plugin-temporal/v2 v2.0.0-rc.1
 	github.com/fsnotify/fsnotify v1.10.1
 	golang.org/x/image v0.42.0
 	golang.org/x/sys v0.43.0

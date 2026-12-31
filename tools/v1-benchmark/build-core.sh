@@ -12,7 +12,7 @@ cat > "$tmp/plugin_imports.go" <<'EOF'
 package main
 import (
  _ "github.com/benwiebe/udb-plugin-samples"
- _ "github.com/benwiebe/udb-plugin-temporal"
+ _ "github.com/benwiebe/udb-plugin-temporal/v2"
  _ "github.com/benwiebe/udb-plugin-hockey"
  _ "github.com/benwiebe/udb-plugin-flights"
  _ "github.com/benwiebe/udb-core/internal/benchmarkfixture"

@@ -1,9 +1,9 @@
-github.com/benwiebe/udb-plugin-library v0.15.0 h1:Cp1P5asJih0haYRgsJCHS8L1GX73ecipZVmQ9xB+N/s=
-github.com/benwiebe/udb-plugin-library v0.15.0/go.mod h1:yUaJZELm0pU63M4wT/8DZKwG45ZNJO8DLPw+0MMM+/U=
-github.com/benwiebe/udb-plugin-samples v0.7.0 h1:NAlWlUaSGrHAbL7XrAuo0urggxKsM6ccSNUApP1QgGk=
-github.com/benwiebe/udb-plugin-samples v0.7.0/go.mod h1:mMkJevuO8l3gKdbjWMS1UYhn3Oin0NrxU97SgAy/SM4=
-github.com/benwiebe/udb-plugin-temporal v1.5.0 h1:W6moX5uHwF2QHjVs6jqNGcIfkGTno29VR2Orp3fiJBY=
-github.com/benwiebe/udb-plugin-temporal v1.5.0/go.mod h1:fmpouS1jABKtqC34VJdRKX6HWzrBXUB1s87HcXvEAsw=
+github.com/benwiebe/udb-plugin-library v1.0.0-rc.1 h1:fS1ToOpXR/+LzpCCSccqWUhDGwzsYq4rz1fsOPijJ1Q=
+github.com/benwiebe/udb-plugin-library v1.0.0-rc.1/go.mod h1:yUaJZELm0pU63M4wT/8DZKwG45ZNJO8DLPw+0MMM+/U=
+github.com/benwiebe/udb-plugin-samples v1.0.0-rc.1 h1:mytU7Ce1Psr1LB5Iwn3Qi4yNhMCO7QUapvc0BanarPM=
+github.com/benwiebe/udb-plugin-samples v1.0.0-rc.1/go.mod h1:uIcE6Uh72aH0eJpHeUir2cbMn5+abxDfM9FgH3kCGk0=
+github.com/benwiebe/udb-plugin-temporal/v2 v2.0.0-rc.1 h1:mWK7Se1mfYSNVni6T0EUhG28oAW/hRWram8oYlTvJzg=
+github.com/benwiebe/udb-plugin-temporal/v2 v2.0.0-rc.1/go.mod h1:OhFy1PH1SOBTwKiSZ9uDqk0DMyndOcFxFu12TP7YnqY=
 github.com/emersion/go-ical v0.0.0-20240127095438-fc1c9d8fb2b6/go.mod h1:BEksegNspIkjCQfmzWgsgbu6KdeJ/4LwUZs7DMBzjzw=
 github.com/emersion/go-ical v0.0.0-20250609112844-439c63cef608 h1:5XWaET4YAcppq3l1/Yh2ay5VmQjUdq6qhJuucdGbmOY=
 github.com/emersion/go-ical v0.0.0-20250609112844-439c63cef608/go.mod h1:BEksegNspIkjCQfmzWgsgbu6KdeJ/4LwUZs7DMBzjzw=

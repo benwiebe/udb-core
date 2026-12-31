@@ -27,11 +27,10 @@ go mod init github.com/yourname/my-udb-plugin
 go get github.com/benwiebe/udb-plugin-library@vX.Y.Z
 ```
 
-Replace `vX.Y.Z` with the released library version supported by the Core release you target.
-The v1 contract described here is under development and is not yet present in
-the library version currently pinned in Core. Until it is published, use a
-coordinated local `go.work` for v1 development; verify your plugin separately
-against the published version once available.
+Replace `vX.Y.Z` with the library version pinned by the Core release you
+target. Core `v1.0.0-rc.1` uses `udb-plugin-library v1.0.0-rc.1`.
+Use a coordinated `go.work` for local changes across repositories. Verify
+the plugin separately with `GOWORK=off` using the published dependency.
 
 ## Plugin Entry Point
 

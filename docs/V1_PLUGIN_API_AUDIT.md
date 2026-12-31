@@ -1,11 +1,8 @@
 # V1 plugin-library API audit
 
-This records the audit of the coordinated development library at local commit
-`370dca0`, together with the comment corrections made during this review. It is
-not evidence of a published library release. Core's `go.mod` still pins library
-`v0.15.0`, which does not contain the coordinated v1 contract. Freeze and
-publish the reviewed library and compatible default plugins before updating
-Core's pins and completing standalone release verification.
+This records the API review that began at library commit `370dca0`.
+Core `v1.0.0-rc.1` pins the reviewed library prerelease,
+`udb-plugin-library v1.0.0-rc.1`.
 
 ## Surface reviewed
 

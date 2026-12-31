@@ -8,7 +8,7 @@ For a contract change, implement it in the sibling plugin library and use `go.wo
 
 # Plugin imports
 
-Keep the default plugin set lightweight: `plugin_imports.go` contains only the blank imports for `github.com/benwiebe/udb-plugin-samples` and `github.com/benwiebe/udb-plugin-temporal` as a starting point. Users can add other plugins to their own builds. Do not commit additional default plugin imports, such as the hockey plugin, without explicit user approval for those specific additions.
+Keep the default plugin set lightweight: `plugin_imports.go` contains only the blank imports for `github.com/benwiebe/udb-plugin-samples` and `github.com/benwiebe/udb-plugin-temporal/v2` as a starting point. Users can add other plugins to their own builds. Do not commit additional default plugin imports, such as the hockey plugin, without explicit user approval for those specific additions.
 
 Temporary local edits to `plugin_imports.go` are allowed for testing. Before committing, verify that only the approved default plugin set is staged. A file move does not authorize staging local plugin additions.
 
