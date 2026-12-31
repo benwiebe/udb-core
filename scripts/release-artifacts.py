@@ -118,6 +118,37 @@ def matrix_checkout(root, platform):
     raise SystemExit("The pinned matrix library checkout is required to package Linux builds")
 
 
+
+def copy_go_proxy_file(filename, cache, destination):
+    # The Go cache gives the exact proxy-escaped path and version.
+    source = Path(filename)
+    target = destination / source.relative_to(cache)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(source, target)
+
+
+def copy_go_sources(mod_dir, destination, env):
+    cache = Path(run("go", "env", "GOMODCACHE", cwd=mod_dir, env=env).decode().strip()) / "cache/download"
+    downloads = list(json_objects(run("go", "mod", "download", "-json", "all", cwd=mod_dir, env=env)))
+    for module in downloads:
+        for key in ("Info", "GoMod", "Zip"):
+            copy_go_proxy_file(module[key], cache, destination)
+
+    # Go reads some superseded go.mod files to resolve minimal version
+    # selection. Those versions do not appear in the selected downloads.
+    selected = {f"{module['Path']}@{module['Version']}" for module in downloads}
+    graph = run("go", "mod", "graph", cwd=mod_dir, env=env).decode()
+    older = sorted({
+        version for version in graph.split()
+        if "@" in version and not version.startswith(("go@", "toolchain@"))
+    } - selected)
+    if older:
+        metadata = run("go", "list", "-m", "-json", *older, cwd=mod_dir, env=env)
+        for module in json_objects(metadata):
+            copy_go_proxy_file(module["GoMod"], cache, destination)
+    return downloads
+
+
 def source_archive(ref):
     revision = run("git", "rev-parse", "--verify", f"{ref}^{{commit}}").decode().strip()
     output = Path(os.environ.get("UDB_PACKAGE_DIR", REPO / "build/packages")).resolve()
@@ -139,18 +170,7 @@ def source_archive(ref):
         mod_dir.mkdir()
         for filename in ("go.mod", "go.sum"):
             shutil.copyfile(root / filename, mod_dir / filename)
-        module_cache = Path(run("go", "env", "GOMODCACHE", cwd=mod_dir, env=env).decode().strip()) / "cache/download"
-        downloads = list(json_objects(run("go", "mod", "download", "-json", "all", cwd=mod_dir, env=env)))
-        for module in downloads:
-            for key, suffix in (("Info", ".info"), ("GoMod", ".mod"), ("Zip", ".zip")):
-                # The Go cache gives the exact proxy-escaped path and version.
-                source = Path(module[key])
-                relative = source.relative_to(module_cache)
-                if relative.suffix != suffix:
-                    raise SystemExit(f"Unexpected module cache path: {source}")
-                target = sources / "go-proxy" / relative
-                target.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copyfile(source, target)
+        downloads = copy_go_sources(mod_dir, sources / "go-proxy", env)
 
         npm_sources = sources / "npm"
         npm_sources.mkdir()

@@ -6,6 +6,7 @@ on:
     paths:
       - '.github/workflows/release-candidate.yaml'
       - 'docs/releases/*-rc.*.md'
+      - 'scripts/release-artifacts.py'
     tags: ['v*-rc.*']
 
 permissions:
